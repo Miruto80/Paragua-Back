@@ -16,8 +16,8 @@ export const validarCapacidadHabitacion = [
 export const validarCreacionHabitacion = [
   body('numero').trim().notEmpty().withMessage('El número es requerido'),
   body('piso')
-    .isInt({ min: 1 })
-    .withMessage('El piso debe ser un entero positivo')
+    .isInt({ min: 0, max: 1 })
+    .withMessage('El piso debe ser 0 (PB) o 1')
     .toInt(),
   body('capacidad')
     .isInt({ min: 2, max: 7 })
@@ -36,8 +36,8 @@ export const validarActualizacionHabitacion = [
   body('numero').optional().trim().notEmpty().withMessage('El número no puede estar vacío'),
   body('piso')
     .optional()
-    .isInt({ min: 1 })
-    .withMessage('El piso debe ser un entero positivo')
+    .isInt({ min: 0, max: 1 })
+    .withMessage('El piso debe ser 0 (PB) o 1')
     .toInt(),
   body('capacidad')
     .optional()

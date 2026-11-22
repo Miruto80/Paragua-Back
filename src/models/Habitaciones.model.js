@@ -8,7 +8,7 @@ export const Habitaciones = sequelize.define('Habitaciones', {
     type: DataTypes.INTEGER,
     allowNull: false,
     defaultValue: 1,
-    validate: { min: 1 }
+    validate: { min: 0, max: 1 }
   },
   capacidad: {
     type: DataTypes.INTEGER,
