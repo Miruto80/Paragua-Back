@@ -1,95 +1,183 @@
-import {Habitaciones} from '../models/index.js';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sequelize from '../database/db.js';
+import { HabitacionImagenes, Habitaciones } from '../models/index.js';
 
-export const getHabitaciones = async () => {
+const imagenesDirectory = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../uploads/habitaciones'
+);
+const incluirImagenes = [{ association: 'imagenes' }];
+const rutaImagenPublica = '/uploads/habitaciones/';
+
+const limpiarRutas = async (rutas) => {
+  await Promise.all(rutas.map(async (ruta) => {
     try {
-        const habitaciones = await Habitaciones.findAll();
-        return habitaciones;
+      await unlink(ruta);
     } catch (error) {
-        throw new Error("Error al obtener las habitaciones");
+      if (error.code !== 'ENOENT') {
+        console.error(`No se pudo eliminar el archivo ${ruta}:`, error);
+      }
     }
+  }));
 };
 
-export const postHabitaciones = async (habitacionesData) => {
-    try {
-        const habitaciones = await Habitaciones.create(habitacionesData);
-        return habitaciones;
-    } catch (error) {
-        throw new Error("Error al crear la habitación");
-    }     
-}
+const limpiarArchivosTemporales = async (archivos) => {
+  await limpiarRutas(archivos.map(({ path: ruta }) => ruta));
+};
+
+const rutaImagenGuardada = (imagen) => {
+  if (!imagen.startsWith(rutaImagenPublica)) return null;
+  const nombreArchivo = imagen.slice(rutaImagenPublica.length);
+  if (!nombreArchivo || path.basename(nombreArchivo) !== nombreArchivo) return null;
+  return path.join(imagenesDirectory, nombreArchivo);
+};
+
+const guardarImagenes = async (habitacionId, archivos, transaction) => {
+  const rutasGuardadas = [];
+  if (archivos.length === 0) return rutasGuardadas;
+
+  try {
+    await mkdir(imagenesDirectory, { recursive: true });
+    const yaTienePrincipal = Boolean(await HabitacionImagenes.findOne({
+      where: { habitacion_id: habitacionId, principal: true },
+      transaction
+    }));
+
+    for (const [index, archivo] of archivos.entries()) {
+      const extension = path.extname(archivo.originalname).toLowerCase();
+      const nombreArchivo = `${randomUUID()}${extension}`;
+      const rutaDestino = path.join(imagenesDirectory, nombreArchivo);
+      await rename(archivo.path, rutaDestino);
+      rutasGuardadas.push(rutaDestino);
+
+      await HabitacionImagenes.create({
+        habitacion_id: habitacionId,
+        imagen: `${rutaImagenPublica}${nombreArchivo}`,
+        principal: !yaTienePrincipal && index === 0
+      }, { transaction });
+    }
+
+    return rutasGuardadas;
+  } catch (error) {
+    await limpiarRutas(rutasGuardadas);
+    throw error;
+  }
+};
+
+export const getHabitaciones = async () => {
+  try {
+    return await Habitaciones.findAll({ include: incluirImagenes });
+  } catch (error) {
+    throw new Error('Error al obtener las habitaciones');
+  }
+};
+
+export const postHabitaciones = async (habitacionesData, archivos = []) => {
+  const rutasGuardadas = [];
+  try {
+    return await sequelize.transaction(async (transaction) => {
+      const habitacion = await Habitaciones.create(habitacionesData, { transaction });
+      rutasGuardadas.push(...await guardarImagenes(habitacion.id, archivos, transaction));
+      return Habitaciones.findByPk(habitacion.id, {
+        include: incluirImagenes,
+        transaction
+      });
+    });
+  } catch (error) {
+    await limpiarArchivosTemporales(archivos);
+    await limpiarRutas(rutasGuardadas);
+    throw new Error('Error al crear la habitación');
+  }
+};
 
 export const getHabitacionById = async (id) => {
-    try {
-        const habitacion = await Habitaciones.findByPk(id);
-        return habitacion;
-    } catch (error) {
-        throw new Error("Error al obtener la habitación");
-    }
+  try {
+    return await Habitaciones.findByPk(id, { include: incluirImagenes });
+  } catch (error) {
+    throw new Error('Error al obtener la habitación');
+  }
 };
 
 export const getHabitacionByCapacidad = async (capacidad) => {
-    try {
-        const habitacion = await Habitaciones.findOne({ where: { capacidad } });
-        return habitacion;
-    } catch (error) {
-        throw new Error("Error al obtener la habitación por capacidad");
-    }
+  try {
+    return await Habitaciones.findOne({
+      where: { capacidad },
+      include: incluirImagenes
+    });
+  } catch (error) {
+    throw new Error('Error al obtener la habitación por capacidad');
+  }
 };
 
-export const putHabitacion = async (id, habitacionesData) => {
-    try {
-        const habitacion = await Habitaciones.findByPk(id);
-        if (!habitacion) {
-            throw new Error("Habitación no encontrada");
-        }
-        await habitacion.update(habitacionesData);
-        return habitacion;
-    } catch (error) {
-        if (error.message === "Habitación no encontrada") {
-            throw error;
-        }
-        throw new Error("Error al actualizar la habitación");
-    }
+export const putHabitacion = async (id, habitacionesData, archivos = []) => {
+  const rutasGuardadas = [];
+  try {
+    return await sequelize.transaction(async (transaction) => {
+      const habitacion = await Habitaciones.findByPk(id, { transaction });
+      if (!habitacion) {
+        throw new Error('Habitación no encontrada');
+      }
+
+      await habitacion.update(habitacionesData, { transaction });
+      rutasGuardadas.push(...await guardarImagenes(habitacion.id, archivos, transaction));
+      return Habitaciones.findByPk(habitacion.id, {
+        include: incluirImagenes,
+        transaction
+      });
+    });
+  } catch (error) {
+    await limpiarArchivosTemporales(archivos);
+    await limpiarRutas(rutasGuardadas);
+    if (error.message === 'Habitación no encontrada') throw error;
+    throw new Error('Error al actualizar la habitación');
+  }
 };
 
 export const deleteHabitacion = async (id) => {
-    try {
-        const habitacion = await Habitaciones.findByPk(id);
-        if (!habitacion) {
-            throw new Error("Habitación no encontrada");
-        }
-        await habitacion.destroy();
-        return habitacion;
-    } catch (error) {
-        if (error.message === "Habitación no encontrada") {
-            throw error;
-        }
-        throw new Error("Error al eliminar la habitación");
+  try {
+    const habitacion = await Habitaciones.findByPk(id, { include: incluirImagenes });
+    if (!habitacion) {
+      throw new Error('Habitación no encontrada');
     }
+
+    const rutasImagenes = habitacion.imagenes
+      .map(({ imagen }) => rutaImagenGuardada(imagen))
+      .filter(Boolean);
+
+    await habitacion.destroy();
+    await limpiarRutas(rutasImagenes);
+    return habitacion;
+  } catch (error) {
+    if (error.message === 'Habitación no encontrada') throw error;
+    throw new Error('Error al eliminar la habitación');
+  }
 };
 
 export const cambiarEstadoHabitacion = async (id, estado) => {
-    try {
-        const habitacion = await Habitaciones.findByPk(id);
-        if (!habitacion) {
-            throw new Error("Habitación no encontrada");
-        }
-        habitacion.estatus = estado;
-        await habitacion.save();
-        return habitacion;
-    } catch (error) {
-        if (error.message === "Habitación no encontrada") {
-            throw error;
-        }
-        throw new Error("Error al cambiar el estado de la habitación");
+  try {
+    const habitacion = await Habitaciones.findByPk(id);
+    if (!habitacion) {
+      throw new Error('Habitación no encontrada');
     }
+    habitacion.estatus = estado;
+    await habitacion.save();
+    return habitacion;
+  } catch (error) {
+    if (error.message === 'Habitación no encontrada') throw error;
+    throw new Error('Error al cambiar el estado de la habitación');
+  }
 };
 
 export const getHabitacionesDisponibles = async () => {
-    try {
-        const habitaciones = await Habitaciones.findAll({ where: { estatus: 'activa' } });
-        return habitaciones;
-    } catch (error) {
-        throw new Error("Error al obtener las habitaciones disponibles");
-    }
+  try {
+    return await Habitaciones.findAll({
+      where: { estatus: 'activa' },
+      include: incluirImagenes
+    });
+  } catch (error) {
+    throw new Error('Error al obtener las habitaciones disponibles');
+  }
 };

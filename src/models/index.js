@@ -1,6 +1,7 @@
 import sequelize from '../database/db.js';
 import { Clientes, associateClientes } from './Clientes.model.js';
 import { Habitaciones, associateHabitaciones } from './Habitaciones.model.js';
+import { HabitacionImagenes } from './HabitacionImagenes.model.js';
 import { Pagos, associatePagos } from './Pagos.model.js';
 import { Reservas, associateReservas } from './Reservas.model.js';
 import { Roles, associateRoles } from './Roles.model.js';
@@ -15,4 +16,4 @@ export const associateAllModels = (models = sequelize.models) => {
   associatePagos(models);
 };
 
-export { Clientes, Habitaciones, Pagos, Reservas, Roles, Usuarios };
+export { Clientes, Habitaciones, HabitacionImagenes, Pagos, Reservas, Roles, Usuarios };

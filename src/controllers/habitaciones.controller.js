@@ -26,7 +26,7 @@ export const postHabitacionesController = async (req, res) => {
   const body = req.body || {};
 
   try {
-    res.status(201).json(await postHabitaciones(body));
+    res.status(201).json(await postHabitaciones(body, req.files || []));
   } catch (error) {
     res.status(400).json({ message: error.message });
   }
@@ -58,7 +58,7 @@ export const getHabitacionByCapacidadController = async (req, res) => {
 
 export const putHabitacionController = async (req, res) => {
   try {
-    res.json(await putHabitacion(req.params.id, req.body || {}));
+    res.json(await putHabitacion(req.params.id, req.body || {}, req.files || []));
   } catch (error) {
     return handleError(res, error);
   }

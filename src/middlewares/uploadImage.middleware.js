@@ -1,22 +1,24 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const temporaryDirectory = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../uploads/tmp'
+);
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    const folderPath = path.join('uploads', 'tmp');
-    if (!fs.existsSync(folderPath)) {
-      fs.mkdirSync(folderPath, { recursive: true });
+    if (!fs.existsSync(temporaryDirectory)) {
+      fs.mkdirSync(temporaryDirectory, { recursive: true });
     }
-    cb(null, folderPath);
+    cb(null, temporaryDirectory);
   },
   filename: (req, file, cb) => {
-    const base = file.originalname
-      .replace(/\s+/g, "_")
-      .replace(path.extname(file.originalname), ""); 
-    const ext = path.extname(file.originalname);
-    const uniqueSuffix = `${Date.now()}_${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${base}_${uniqueSuffix}${ext}`);
+    const extension = path.extname(file.originalname).toLowerCase();
+    cb(null, `${randomUUID()}${extension}`);
   },
 });
 
