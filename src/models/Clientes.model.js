@@ -13,4 +13,5 @@ export const Clientes = sequelize.define('Clientes', {
 
 export const associateClientes = (models = sequelize.models) => {
   Clientes.hasMany(models.Reservas, { foreignKey: 'cliente_id', as: 'reservas' });
+  Clientes.hasMany(models.Alquileres, { foreignKey: 'cliente_id', as: 'alquileres' });
 };

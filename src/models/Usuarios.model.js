@@ -16,4 +16,8 @@ export const Usuarios = sequelize.define('Usuarios', {
 export const associateUsuarios = (models = sequelize.models) => {
   Usuarios.belongsTo(models.Roles, { foreignKey: 'rol_id', as: 'rol' });
   Usuarios.hasMany(models.Reservas, { foreignKey: 'usuario_id', as: 'reservas_gestionadas' });
+  Usuarios.hasMany(models.Alquileres, {
+    foreignKey: 'usuario_id',
+    as: 'alquileres_gestionados'
+  });
 };

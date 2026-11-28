@@ -26,6 +26,10 @@ export const Habitaciones = sequelize.define('Habitaciones', {
 
 export const associateHabitaciones = (models = sequelize.models) => {
   Habitaciones.hasMany(models.Reservas, { foreignKey: 'habitacion_id', as: 'reservas' });
+  Habitaciones.hasMany(models.AlquilerHabitaciones, {
+    foreignKey: 'habitacion_id',
+    as: 'alquileres'
+  });
   Habitaciones.hasMany(models.HabitacionImagenes, {
     foreignKey: 'habitacion_id',
     as: 'imagenes',

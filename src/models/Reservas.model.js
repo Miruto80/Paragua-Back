@@ -35,4 +35,5 @@ export const associateReservas = (models = sequelize.models) => {
   Reservas.belongsTo(models.Habitaciones, { foreignKey: 'habitacion_id', as: 'habitacion' });
   Reservas.belongsTo(models.Usuarios, { foreignKey: 'usuario_id', as: 'usuario' });
   Reservas.hasMany(models.Pagos, { foreignKey: 'reserva_id', as: 'pagos' });
+  Reservas.hasOne(models.Alquileres, { foreignKey: 'reserva_id', as: 'alquiler' });
 };
