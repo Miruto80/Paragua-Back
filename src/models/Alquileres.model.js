@@ -16,6 +16,7 @@ export const Alquileres = sequelize.define('Alquileres', {
   procedencia: { type: DataTypes.STRING(150), allowNull: true },
   direccion: { type: DataTypes.TEXT, allowNull: true },
   vehiculo_numero: { type: DataTypes.STRING(50), allowNull: true },
+  con_mascota: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   monto_total: {
     type: DataTypes.DECIMAL(12, 2),
     allowNull: false,
@@ -37,4 +38,5 @@ export const associateAlquileres = (models = sequelize.models) => {
     foreignKey: 'alquiler_id',
     as: 'habitaciones'
   });
+  Alquileres.hasMany(models.Pagos, { foreignKey: 'alquiler_id', as: 'pagos' });
 };

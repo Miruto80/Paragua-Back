@@ -16,6 +16,14 @@ export const Reservas = sequelize.define('Reservas', {
   noches: { type: DataTypes.INTEGER, allowNull: false, validate: { min: 1 } },
   precio_por_persona: { type: DataTypes.DECIMAL(10, 2), allowNull: false, validate: { min: 0 } },
   monto_total: { type: DataTypes.DECIMAL(12, 2), allowNull: false, validate: { min: 0 } },
+  monto_abono_requerido: {
+    type: DataTypes.DECIMAL(12, 2),
+    allowNull: false,
+    defaultValue: 0,
+    validate: { min: 0 }
+  },
+  fecha_limite_pago: { type: DataTypes.DATEONLY, allowNull: true },
+  con_mascota: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   modalidad: {
     type: DataTypes.ENUM('presencial', 'online'),
     allowNull: false,

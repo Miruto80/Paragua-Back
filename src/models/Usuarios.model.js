@@ -20,4 +20,8 @@ export const associateUsuarios = (models = sequelize.models) => {
     foreignKey: 'usuario_id',
     as: 'alquileres_gestionados'
   });
+  Usuarios.hasMany(models.AlquilerHabitaciones, {
+    foreignKey: 'llave_recibida_por_usuario_id',
+    as: 'llaves_recibidas'
+  });
 };
