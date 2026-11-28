@@ -12,6 +12,9 @@ import { seedInitialData } from './seed.js';
 
 
 import habitaciones from './routers/habitaciones.router.js';
+import reservas from './routers/reservas.router.js';
+import auth from './routers/auth.router.js';
+import clientes from './routers/clientes.router.js';
 
 // Configurar __dirname para ES Modules
 const __filename = fileURLToPath(import.meta.url);
@@ -48,3 +51,6 @@ app.get('/', (req, res) => {
 });
 
 app.use('/api', habitaciones);
+app.use('/api', reservas);
+app.use('/api', auth);
+app.use('/api', clientes);

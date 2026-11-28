@@ -1,12 +1,14 @@
 import bcrypt from 'bcryptjs';
-import { Usuarios, Roles, Clientes, Tipos_cliente } from '../models/index.js';
+import { Op } from 'sequelize';
+import sequelize from '../database/db.js';
+import { Clientes, Roles, Usuarios } from '../models/index.js';
 import tokenUtil from '../utils/token.util.js';
 
-const createTokens = (usuario) => {
+const createTokens = (usuario, role) => {
   const payload = {
     id: usuario.id,
     username: usuario.email,
-    role: usuario.Role?.nombre,
+    role,
     clientId: null
   };
 
@@ -16,10 +18,19 @@ const createTokens = (usuario) => {
   };
 };
 
+const usuarioResponse = (usuario, role) => ({
+  id: usuario.id,
+  nombres: usuario.nombres,
+  apellidos: usuario.apellidos,
+  email: usuario.email,
+  rol: role
+});
+
 export const login = async (email, password) => {
+  const emailNormalizado = email.trim().toLowerCase();
   const usuario = await Usuarios.findOne({
-    where: { email },
-    include: [{ model: Roles, attributes: ['id', 'nombre'] }]
+    where: { email: emailNormalizado },
+    include: [{ association: 'rol', attributes: ['id', 'nombre'] }]
   });
 
   if (!usuario || !usuario.activo) {
@@ -31,63 +42,87 @@ export const login = async (email, password) => {
     throw new Error('Credenciales inválidas');
   }
 
+  const role = usuario.rol?.nombre;
   return {
-    ...createTokens(usuario),
-    usuario: {
-      id: usuario.id,
-      nombres: usuario.nombres,
-      apellidos: usuario.apellidos,
-      email: usuario.email,
-      rol: usuario.Role?.nombre
-    }
+    ...createTokens(usuario, role),
+    usuario: usuarioResponse(usuario, role)
   };
 };
 
-export const register = async ({ nombres, apellidos, documento, email, telefono, password }) => {
-  const emailNormalizado = email.trim().toLowerCase();
-  const usuarioExistente = await Usuarios.findOne({ where: { email: emailNormalizado } });
-
-  if (usuarioExistente) {
-    throw new Error('El correo electrónico ya está registrado');
-  }
-
-  const rolCliente = await Roles.findOne({ where: { nombre: 'Cliente' } });
-  const tipoParticular = await Tipos_cliente.findOne({ where: { nombre: 'Particular' } });
-
-  if (!rolCliente || !tipoParticular) {
-    throw new Error('La configuración de clientes no está disponible');
-  }
-
-  const usuario = await Usuarios.create({
-    rol_id: rolCliente.id,
+export const register = async ({
+  nombres,
+  apellidos,
+  cedula,
+  email,
+  telefono,
+  password
+}) => {
+  const datos = {
     nombres: nombres.trim(),
     apellidos: apellidos.trim(),
-    email: emailNormalizado,
-    telefono: telefono?.trim() || null,
-    password: await bcrypt.hash(password, 10),
-    activo: true
-  });
+    cedula: cedula.trim(),
+    email: email.trim().toLowerCase(),
+    telefono: telefono.trim()
+  };
 
-  await Clientes.create({
-    tipo_cliente_id: tipoParticular.id,
-    nombres: nombres.trim(),
-    apellidos: apellidos.trim(),
-    documento: documento.trim(),
-    telefono: telefono?.trim() || null,
-    email: emailNormalizado,
-    activo: true
-  });
+  let resultado;
+  try {
+    resultado = await sequelize.transaction(async (transaction) => {
+      const usuarioExistente = await Usuarios.findOne({
+        where: {
+          [Op.or]: [
+            { email: datos.email },
+            { cedula: datos.cedula }
+          ]
+        },
+        transaction
+      });
+      const clienteExistente = await Clientes.findOne({
+        where: { cedula: datos.cedula },
+        transaction
+      });
 
-  usuario.Role = rolCliente;
+      if (usuarioExistente || clienteExistente) {
+        throw new Error('El correo electrónico o la cédula ya están registrados');
+      }
+
+      const rolCliente = await Roles.findOne({
+        where: { nombre: 'cliente' },
+        transaction
+      });
+      if (!rolCliente) {
+        throw new Error('La configuración de clientes no está disponible');
+      }
+
+      const usuario = await Usuarios.create({
+        rol_id: rolCliente.id,
+        ...datos,
+        password: await bcrypt.hash(password, 10),
+        activo: true
+      }, { transaction });
+
+      await Clientes.create({
+        nombres: datos.nombres,
+        apellidos: datos.apellidos,
+        cedula: datos.cedula,
+        telefono: datos.telefono,
+        email: datos.email,
+        activo: true
+      }, { transaction });
+
+      return { usuario, role: rolCliente.nombre };
+    });
+  } catch (error) {
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      throw new Error('El correo electrónico o la cédula ya están registrados', {
+        cause: error
+      });
+    }
+    throw error;
+  }
 
   return {
-    ...createTokens(usuario),
-    usuario: {
-      id: usuario.id,
-      nombres: usuario.nombres,
-      apellidos: usuario.apellidos,
-      email: usuario.email,
-      rol: rolCliente.nombre
-    }
+    ...createTokens(resultado.usuario, resultado.role),
+    usuario: usuarioResponse(resultado.usuario, resultado.role)
   };
 };
