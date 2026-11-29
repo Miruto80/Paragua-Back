@@ -1,4 +1,42 @@
-import { Clientes, Habitaciones, Reservas, Roles } from './models/index.js';
+import bcrypt from 'bcryptjs';
+import { Clientes, Habitaciones, Reservas, Roles, Usuarios } from './models/index.js';
+
+const seedStaffUser = async ({
+  email,
+  nombres,
+  apellidos,
+  cedula,
+  telefono,
+  roleName,
+  passwordEnv
+}) => {
+  const usuarioExistente = await Usuarios.findOne({ where: { email } });
+  if (usuarioExistente) return;
+
+  const password = process.env[passwordEnv];
+  if (typeof password !== 'string' || password.length < 6) {
+    console.warn(
+      `No se creó ${email}: configura ${passwordEnv} con una contraseña de al menos 6 caracteres.`
+    );
+    return;
+  }
+
+  const role = await Roles.findOne({ where: { nombre: roleName } });
+  if (!role) {
+    throw new Error(`No existe el rol ${roleName} necesario para crear ${email}.`);
+  }
+
+  await Usuarios.create({
+    rol_id: role.id,
+    nombres,
+    apellidos,
+    cedula,
+    email,
+    telefono,
+    password: await bcrypt.hash(password, 10),
+    activo: true
+  });
+};
 
 export const seedInitialData = async () => {
   const roles = [
@@ -13,6 +51,26 @@ export const seedInitialData = async () => {
       defaults: role
     });
   }
+
+  await seedStaffUser({
+    email: 'admin@paragua.local',
+    nombres: 'Administrador',
+    apellidos: 'Paragua',
+    cedula: 'SEED-ADMIN-001',
+    telefono: '0000000000',
+    roleName: 'admin',
+    passwordEnv: 'SEED_ADMIN_PASSWORD'
+  });
+
+  await seedStaffUser({
+    email: 'recepcionista@paragua.local',
+    nombres: 'Recepcionista',
+    apellidos: 'Paragua',
+    cedula: 'SEED-RECEPCIONISTA-001',
+    telefono: '0000000000',
+    roleName: 'recepcionista',
+    passwordEnv: 'SEED_RECEPCIONISTA_PASSWORD'
+  });
 
   const habitacionData = {
     numero: '101',
