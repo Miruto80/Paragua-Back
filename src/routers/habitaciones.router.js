@@ -20,6 +20,7 @@ import {
   validarCambioEstadoHabitacion,
   validarCapacidadHabitacion,
   validarCreacionHabitacion,
+  validarFechasDisponibilidad,
   validarIdHabitacion,
   validarIdsImagenHabitacion
 } from '../validations/habitaciones.validation.js';
@@ -63,7 +64,12 @@ router.post(
   responderErroresHabitacion,
   postHabitacionesController
 );
-router.get('/habitaciones/disponibles', getHabitacionesDisponiblesController);
+router.get(
+  '/habitaciones/disponibles',
+  validarFechasDisponibilidad,
+  responderErroresValidacion,
+  getHabitacionesDisponiblesController
+);
 router.get('/habitaciones/capacidad/:capacidad', validarCapacidadHabitacion, responderErroresValidacion, getHabitacionByCapacidadController);
 router.get('/habitaciones/:id', validarIdHabitacion, responderErroresValidacion, getHabitacionByIdController);
 router.put(

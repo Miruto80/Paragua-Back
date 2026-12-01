@@ -3,7 +3,8 @@ import { mkdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sequelize from '../database/db.js';
-import { HabitacionImagenes, Habitaciones } from '../models/index.js';
+import { Op } from 'sequelize';
+import { HabitacionImagenes, Habitaciones, Reservas, Alquileres } from '../models/index.js';
 
 const imagenesDirectory = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -264,13 +265,48 @@ export const cambiarEstadoHabitacion = async (id, estado) => {
   }
 };
 
-export const getHabitacionesDisponibles = async () => {
+export const getHabitacionesDisponibles = async (fechaEntrada, fechaSalida) => {
+  const hayFechas = fechaEntrada !== undefined || fechaSalida !== undefined;
+
   try {
+    let where = { estatus: 'activa' };
+    if (hayFechas) {
+      const rangoReserva = {
+        fecha_entrada: { [Op.lt]: fechaSalida },
+        fecha_salida: { [Op.gt]: fechaEntrada }
+      };
+      const reservas = await Reservas.findAll({
+        attributes: ['habitacion_id'],
+        where: {
+          ...rangoReserva,
+          estado: { [Op.ne]: 'cancelada' }
+        }
+      });
+      const alquileres = await Alquileres.findAll({
+        attributes: ['reserva_id'],
+        include: [{
+          association: 'habitaciones',
+          attributes: ['habitacion_id']
+        }],
+        where: {
+          fecha_entrada: { [Op.lt]: fechaSalida },
+          fecha_salida: { [Op.gt]: fechaEntrada },
+          estado: 'en_curso'
+        }
+      });
+      const reservadas = new Set(reservas.map(({ habitacion_id }) => Number(habitacion_id)));
+      alquileres.forEach(({ habitaciones = [] }) => {
+        habitaciones.forEach(({ habitacion_id }) => reservadas.add(Number(habitacion_id)));
+      });
+      if (reservadas.size) where.id = { [Op.notIn]: [...reservadas] };
+    }
+
     return await Habitaciones.findAll({
-      where: { estatus: 'activa' },
+      where,
       include: incluirImagenes
     });
   } catch (error) {
-    throw new Error('Error al obtener las habitaciones disponibles');
+    if (error.statusCode) throw error;
+    throw new Error('Error al obtener las habitaciones disponibles', { cause: error });
   }
 };

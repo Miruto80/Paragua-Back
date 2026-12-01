@@ -102,10 +102,13 @@ export const cambiarEstadoHabitacionController = async (req, res) => {
   }
 };
 
-export const getHabitacionesDisponiblesController = async (_req, res) => {
+export const getHabitacionesDisponiblesController = async (req, res) => {
   try {
-    res.json(await getHabitacionesDisponibles());
+    res.json(await getHabitacionesDisponibles(
+      req.query.fecha_entrada,
+      req.query.fecha_salida
+    ));
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };

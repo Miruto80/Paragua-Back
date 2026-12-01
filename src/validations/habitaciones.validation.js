@@ -1,6 +1,33 @@
-import { body, param, validationResult } from 'express-validator';
+import { body, param, query, validationResult } from 'express-validator';
 
 const estadosValidos = ['activa', 'inactiva', 'limpieza', 'ocupada', 'reservada'];
+
+const esFechaValida = (valor) => (
+  typeof valor === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(valor) &&
+  !Number.isNaN(Date.parse(`${valor}T00:00:00Z`)) &&
+  new Date(`${valor}T00:00:00Z`).toISOString().slice(0, 10) === valor
+);
+
+export const validarFechasDisponibilidad = [
+  query('fecha_entrada')
+    .custom((fechaEntrada, { req }) => {
+      const fechaSalida = req.query.fecha_salida;
+      if (fechaEntrada === undefined && fechaSalida === undefined) return true;
+      return esFechaValida(fechaEntrada) && esFechaValida(fechaSalida);
+    })
+    .withMessage('Las fechas de entrada y salida deben tener formato YYYY-MM-DD'),
+  query('fecha_salida')
+    .custom((fechaSalida, { req }) => {
+      if (fechaSalida === undefined && req.query.fecha_entrada === undefined) return true;
+      return (
+        esFechaValida(req.query.fecha_entrada) &&
+        esFechaValida(fechaSalida) &&
+        req.query.fecha_entrada < fechaSalida
+      );
+    })
+    .withMessage('La fecha de salida debe ser posterior a la fecha de entrada')
+];
 
 export const validarIdHabitacion = [
   param('id').isInt({ min: 1 }).withMessage('El id debe ser un entero positivo').toInt()
