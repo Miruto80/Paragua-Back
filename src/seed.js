@@ -38,6 +38,45 @@ const seedStaffUser = async ({
   });
 };
 
+const seedClientUser = async () => {
+  const email = 'cliente@paragua.local';
+  const password = process.env.SEED_CLIENTE_PASSWORD;
+  if (typeof password !== 'string' || password.length < 6) {
+    console.warn(
+      `No se creó ${email}: configura SEED_CLIENTE_PASSWORD con una contraseña de al menos 6 caracteres.`
+    );
+    return;
+  }
+
+  const role = await Roles.findOne({ where: { nombre: 'cliente' } });
+  if (!role) {
+    throw new Error('No existe el rol cliente necesario para crear la cuenta de prueba.');
+  }
+
+  const datos = {
+    nombres: 'Cliente',
+    apellidos: 'Demostración',
+    cedula: 'SEED-CLIENTE-001',
+    email,
+    telefono: '0000000000'
+  };
+
+  await Usuarios.findOrCreate({
+    where: { email },
+    defaults: {
+      rol_id: role.id,
+      ...datos,
+      password: await bcrypt.hash(password, 10),
+      activo: true
+    }
+  });
+
+  await Clientes.findOrCreate({
+    where: { cedula: datos.cedula },
+    defaults: { ...datos, activo: true }
+  });
+};
+
 export const seedInitialData = async () => {
   const roles = [
     { nombre: 'admin', descripcion: 'Administración del hotel' },
@@ -71,6 +110,8 @@ export const seedInitialData = async () => {
     roleName: 'recepcionista',
     passwordEnv: 'SEED_RECEPCIONISTA_PASSWORD'
   });
+
+  await seedClientUser();
 
   const habitacionData = {
     numero: '101',
