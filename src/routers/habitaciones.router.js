@@ -4,7 +4,9 @@ import { unlink } from 'node:fs/promises';
 import { validationResult } from 'express-validator';
 import {
   cambiarEstadoHabitacionController,
+  deleteImagenHabitacionController,
   deleteHabitacionController,
+  establecerImagenPrincipalController,
   getHabitacionByCapacidadController,
   getHabitacionByIdController,
   getHabitacionesController,
@@ -18,7 +20,8 @@ import {
   validarCambioEstadoHabitacion,
   validarCapacidadHabitacion,
   validarCreacionHabitacion,
-  validarIdHabitacion
+  validarIdHabitacion,
+  validarIdsImagenHabitacion
 } from '../validations/habitaciones.validation.js';
 import { upload } from '../middlewares/uploadImage.middleware.js';
 
@@ -41,6 +44,18 @@ const responderErroresHabitacion = async (req, res, next) => {
 };
 
 router.get('/habitaciones', getHabitacionesController);
+router.patch(
+  '/habitaciones/:id/imagenes/:imagenId/principal',
+  validarIdsImagenHabitacion,
+  responderErroresValidacion,
+  establecerImagenPrincipalController
+);
+router.delete(
+  '/habitaciones/:id/imagenes/:imagenId',
+  validarIdsImagenHabitacion,
+  responderErroresValidacion,
+  deleteImagenHabitacionController
+);
 router.post(
   '/habitaciones',
   upload.array('imagenes', 8),

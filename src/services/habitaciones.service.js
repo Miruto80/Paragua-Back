@@ -156,6 +156,99 @@ export const deleteHabitacion = async (id) => {
   }
 };
 
+export const establecerImagenPrincipal = async (habitacionId, imagenId) => {
+  try {
+    return await sequelize.transaction(async (transaction) => {
+      const habitacion = await Habitaciones.findByPk(habitacionId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      });
+      if (!habitacion) {
+        throw new Error('Habitación no encontrada');
+      }
+
+      const imagen = await HabitacionImagenes.findOne({
+        where: { id: imagenId, habitacion_id: habitacionId },
+        transaction
+      });
+      if (!imagen) {
+        throw new Error('Imagen no encontrada');
+      }
+
+      await HabitacionImagenes.update(
+        { principal: false },
+        { where: { habitacion_id: habitacionId }, transaction }
+      );
+      await imagen.update({ principal: true }, { transaction });
+
+      return Habitaciones.findByPk(habitacionId, {
+        include: incluirImagenes,
+        transaction
+      });
+    });
+  } catch (error) {
+    if (['Habitación no encontrada', 'Imagen no encontrada'].includes(error.message)) {
+      throw error;
+    }
+    throw new Error('Error al establecer la imagen principal');
+  }
+};
+
+export const deleteImagenHabitacion = async (habitacionId, imagenId) => {
+  let rutaImagen;
+  try {
+    const habitacionActualizada = await sequelize.transaction(async (transaction) => {
+      const habitacion = await Habitaciones.findByPk(habitacionId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      });
+      if (!habitacion) {
+        throw new Error('Habitación no encontrada');
+      }
+
+      const imagen = await HabitacionImagenes.findOne({
+        where: { id: imagenId, habitacion_id: habitacionId },
+        transaction
+      });
+      if (!imagen) {
+        throw new Error('Imagen no encontrada');
+      }
+
+      const eraPrincipal = imagen.principal;
+      rutaImagen = rutaImagenGuardada(imagen.imagen);
+      await imagen.destroy({ transaction });
+
+      if (eraPrincipal) {
+        const siguientePrincipal = await HabitacionImagenes.findOne({
+          where: { habitacion_id: habitacionId },
+          order: [['id', 'ASC']],
+          transaction
+        });
+        if (siguientePrincipal) {
+          await HabitacionImagenes.update(
+            { principal: false },
+            { where: { habitacion_id: habitacionId }, transaction }
+          );
+          await siguientePrincipal.update({ principal: true }, { transaction });
+        }
+      }
+
+      return Habitaciones.findByPk(habitacionId, {
+        include: incluirImagenes,
+        transaction
+      });
+    });
+
+    if (rutaImagen) await limpiarRutas([rutaImagen]);
+    return habitacionActualizada;
+  } catch (error) {
+    if (['Habitación no encontrada', 'Imagen no encontrada'].includes(error.message)) {
+      throw error;
+    }
+    throw new Error('Error al eliminar la imagen de la habitación');
+  }
+};
+
 export const cambiarEstadoHabitacion = async (id, estado) => {
   try {
     const habitacion = await Habitaciones.findByPk(id);

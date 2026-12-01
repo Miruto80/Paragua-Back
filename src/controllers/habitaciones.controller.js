@@ -1,6 +1,8 @@
 import {
   cambiarEstadoHabitacion,
+  deleteImagenHabitacion,
   deleteHabitacion,
+  establecerImagenPrincipal,
   getHabitacionByCapacidad,
   getHabitacionById,
   getHabitaciones,
@@ -10,7 +12,9 @@ import {
 } from '../services/habitaciones.service.js';
 
 const handleError = (res, error) => {
-  const status = error.message === 'Habitación no encontrada' ? 404 : 500;
+  const status = ['Habitación no encontrada', 'Imagen no encontrada'].includes(error.message)
+    ? 404
+    : 500;
   return res.status(status).json({ message: error.message });
 };
 
@@ -67,6 +71,22 @@ export const putHabitacionController = async (req, res) => {
 export const deleteHabitacionController = async (req, res) => {
   try {
     res.json(await deleteHabitacion(req.params.id));
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+export const establecerImagenPrincipalController = async (req, res) => {
+  try {
+    res.json(await establecerImagenPrincipal(req.params.id, req.params.imagenId));
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+export const deleteImagenHabitacionController = async (req, res) => {
+  try {
+    res.json(await deleteImagenHabitacion(req.params.id, req.params.imagenId));
   } catch (error) {
     return handleError(res, error);
   }

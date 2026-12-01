@@ -6,6 +6,14 @@ export const validarIdHabitacion = [
   param('id').isInt({ min: 1 }).withMessage('El id debe ser un entero positivo').toInt()
 ];
 
+export const validarIdsImagenHabitacion = [
+  ...validarIdHabitacion,
+  param('imagenId')
+    .isInt({ min: 1 })
+    .withMessage('El id de la imagen debe ser un entero positivo')
+    .toInt()
+];
+
 export const validarCapacidadHabitacion = [
   param('capacidad')
     .isInt({ min: 2, max: 7 })
