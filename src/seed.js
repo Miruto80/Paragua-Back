@@ -56,9 +56,9 @@ const seedClientUser = async () => {
   const datos = {
     nombres: 'Cliente',
     apellidos: 'Demostración',
-    cedula: 'SEED-CLIENTE-001',
+    cedula: '31276879',
     email,
-    telefono: '0000000000'
+    telefono: '0424-1234567'
   };
 
   await Usuarios.findOrCreate({
@@ -96,7 +96,7 @@ export const seedInitialData = async () => {
     nombres: 'Administrador',
     apellidos: 'Paragua',
     cedula: 'SEED-ADMIN-001',
-    telefono: '0000000000',
+    telefono: '0424-1234566',
     roleName: 'admin',
     passwordEnv: 'SEED_ADMIN_PASSWORD'
   });
@@ -106,7 +106,7 @@ export const seedInitialData = async () => {
     nombres: 'Recepcionista',
     apellidos: 'Paragua',
     cedula: 'SEED-RECEPCIONISTA-001',
-    telefono: '0000000000',
+    telefono: '0424-1234567',
     roleName: 'recepcionista',
     passwordEnv: 'SEED_RECEPCIONISTA_PASSWORD'
   });
@@ -128,12 +128,12 @@ export const seedInitialData = async () => {
   });
 
   const [cliente] = await Clientes.findOrCreate({
-    where: { cedula: 'DEMO-RESERVA-001' },
+    where: { cedula: '31276879' },
     defaults: {
       nombres: 'Cliente',
       apellidos: 'Demostración',
-      cedula: 'DEMO-RESERVA-001',
-      telefono: '0000000000',
+      cedula: '31276879',
+      telefono: '0424-1234567',
       email: null
     }
   });
