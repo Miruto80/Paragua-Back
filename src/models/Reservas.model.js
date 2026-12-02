@@ -6,6 +6,8 @@ export const Reservas = sequelize.define('Reservas', {
   cliente_id: { type: DataTypes.INTEGER, allowNull: false },
   habitacion_id: { type: DataTypes.INTEGER, allowNull: false },
   usuario_id: { type: DataTypes.INTEGER, allowNull: true },
+  // Agrupa las reservas (una por habitación) creadas en una misma solicitud.
+  grupo_id: { type: DataTypes.UUID, allowNull: true },
   fecha_entrada: { type: DataTypes.DATEONLY, allowNull: false },
   fecha_salida: { type: DataTypes.DATEONLY, allowNull: false },
   cantidad_personas: {
@@ -35,7 +37,10 @@ export const Reservas = sequelize.define('Reservas', {
     defaultValue: 'confirmada'
   },
   observaciones: { type: DataTypes.TEXT, allowNull: true }
-},{ tableName: 'reservas' });
+}, {
+  tableName: 'reservas',
+  indexes: [{ fields: ['grupo_id'] }]
+});
  
 
 export const associateReservas = (models = sequelize.models) => {

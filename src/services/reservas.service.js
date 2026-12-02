@@ -33,7 +33,8 @@ const errorSolicitud = (mensaje, statusCode = 400) => {
 const validarDisponibilidad = async (habitaciones, fechaEntrada, fechaSalida, transaction) => {
   const ids = habitaciones.map(({ habitacion_id }) => habitacion_id);
   const disponibles = await Habitaciones.findAll({
-    where: { id: { [Op.in]: ids }, estatus: 'activa' },
+    // La disponibilidad la deciden las fechas; solo se excluyen las inactivas.
+    where: { id: { [Op.in]: ids }, estatus: { [Op.ne]: 'inactiva' } },
     transaction,
     lock: transaction.LOCK.UPDATE
   });
@@ -146,6 +147,7 @@ export const crearReservaEnLinea = async (body, archivo) => {
         activo: true
       }, { transaction });
       const reservas = [];
+      const grupoId = randomUUID();
 
       for (const seleccion of solicitud.habitaciones) {
         const habitacion = habitacionesPorId.get(seleccion.habitacion_id);
@@ -159,6 +161,7 @@ export const crearReservaEnLinea = async (body, archivo) => {
         const montoTotal = Number((precio * seleccion.cantidad_personas * noches).toFixed(2));
         const montoAbono = Number((montoTotal * 0.2).toFixed(2));
         const reserva = await Reservas.create({
+          grupo_id: grupoId,
           cliente_id: cliente.id,
           habitacion_id: habitacion.id,
           fecha_entrada: solicitud.fechaEntrada,

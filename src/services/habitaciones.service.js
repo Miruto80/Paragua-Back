@@ -269,7 +269,8 @@ export const getHabitacionesDisponibles = async (fechaEntrada, fechaSalida) => {
   const hayFechas = fechaEntrada !== undefined || fechaSalida !== undefined;
 
   try {
-    let where = { estatus: 'activa' };
+    // Con fechas, la disponibilidad la deciden las reservas y alquileres; solo se excluyen las inactivas.
+    let where = { estatus: hayFechas ? { [Op.ne]: 'inactiva' } : 'activa' };
     if (hayFechas) {
       const rangoReserva = {
         fecha_entrada: { [Op.lt]: fechaSalida },
