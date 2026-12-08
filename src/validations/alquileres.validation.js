@@ -184,7 +184,29 @@ export const validarCambioEstadoAlquiler = [
   ...validarIdAlquiler,
   body('estado')
     .isIn(estadosValidos)
-    .withMessage(`El estado debe ser uno de: ${estadosValidos.join(', ')}`)
+    .withMessage(`El estado debe ser uno de: ${estadosValidos.join(', ')}`),
+  body('llaves_devueltas')
+    .optional()
+    .isArray()
+    .withMessage('Las llaves devueltas deben ser una lista')
+    .bail()
+    .custom((ids, { req }) => (
+      req.body.estado === 'finalizada' &&
+      ids.every((id) => Number.isInteger(Number(id)) && Number(id) > 0) &&
+      new Set(ids.map(Number)).size === ids.length
+    ))
+    .withMessage('Indica identificadores válidos y únicos de llaves devueltas')
+];
+
+export const validarCambioLlaveAlquiler = [
+  ...validarIdAlquiler,
+  param('habitacionAlquilerId')
+    .isInt({ min: 1 })
+    .withMessage('El id de la habitación del alquiler debe ser un entero positivo')
+    .toInt(),
+  body('estado')
+    .isIn(['devuelta', 'extraviada'])
+    .withMessage('El estado de la llave debe ser devuelta o extraviada')
 ];
 
 export const responderErroresAlquiler = (req, res, next) => {

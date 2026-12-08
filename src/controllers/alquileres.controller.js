@@ -2,6 +2,7 @@ import {
   getAlquilerById,
   getAlquileres,
   getDatosReservaAlquiler,
+  patchEstadoLlaveAlquiler,
   patchEstadoAlquiler,
   postAlquiler
 } from '../services/alquileres.service.js';
@@ -49,7 +50,25 @@ export const postAlquilerController = async (req, res) => {
 
 export const patchEstadoAlquilerController = async (req, res) => {
   try {
-    return res.json(await patchEstadoAlquiler(req.params.id, req.body?.estado));
+    return res.json(await patchEstadoAlquiler(
+      req.params.id,
+      req.body?.estado,
+      req.user?.id,
+      req.body?.llaves_devueltas || []
+    ));
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ message: error.message });
+  }
+};
+
+export const patchEstadoLlaveAlquilerController = async (req, res) => {
+  try {
+    return res.json(await patchEstadoLlaveAlquiler(
+      req.params.id,
+      req.params.habitacionAlquilerId,
+      req.body?.estado,
+      req.user?.id
+    ));
   } catch (error) {
     return res.status(error.statusCode || 500).json({ message: error.message });
   }

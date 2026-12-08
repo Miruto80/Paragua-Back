@@ -27,11 +27,16 @@ const incluirAlquiler = [
       'cantidad_personas',
       'precio_por_persona',
       'monto_total',
-      'estado_llave'
+      'estado_llave',
+      'fecha_devolucion_llave',
+      'llave_recibida_por_usuario_id'
     ],
     include: [{
       association: 'habitacion',
       attributes: ['id', 'numero', 'capacidad']
+    }, {
+      association: 'usuario_recibe_llave',
+      attributes: ['id', 'nombres', 'apellidos']
     }]
   },
   { association: 'pagos' }
@@ -334,7 +339,12 @@ export const postAlquiler = async (datos, usuarioId) => {
   });
 };
 
-export const patchEstadoAlquiler = async (id, estado) => {
+export const patchEstadoAlquiler = async (
+  id,
+  estado,
+  usuarioId,
+  llavesDevueltas = []
+) => {
   return sequelize.transaction(async (transaction) => {
     const alquilerBloqueado = await Alquileres.findByPk(id, {
       transaction,
@@ -349,6 +359,35 @@ export const patchEstadoAlquiler = async (id, estado) => {
       throw errorSolicitud('No se puede cambiar el estado de un alquiler finalizado o cancelado', 409);
     }
 
+    if (alquiler.estado === estado) {
+      return Alquileres.findByPk(id, { include: incluirAlquiler, transaction });
+    }
+
+    if (estado === 'finalizada') {
+      const habitaciones = await AlquilerHabitaciones.findAll({
+        where: { alquiler_id: alquiler.id },
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      });
+      const idsHabitaciones = new Set(habitaciones.map(({ id: habitacionAlquilerId }) => (
+        Number(habitacionAlquilerId)
+      )));
+      const idsDevueltas = new Set(llavesDevueltas.map(Number));
+      if ([...idsDevueltas].some((habitacionId) => !idsHabitaciones.has(habitacionId))) {
+        throw errorSolicitud('Una o más llaves no pertenecen a este alquiler', 400);
+      }
+
+      for (const habitacion of habitaciones) {
+        if (habitacion.estado_llave !== 'con_huesped') continue;
+        const devuelta = idsDevueltas.has(Number(habitacion.id));
+        await habitacion.update({
+          estado_llave: devuelta ? 'devuelta' : 'pendiente_devolucion',
+          fecha_devolucion_llave: devuelta ? new Date() : null,
+          llave_recibida_por_usuario_id: devuelta ? usuarioId : null
+        }, { transaction });
+      }
+    }
+
     await alquiler.update({ estado }, { transaction });
     if (alquiler.reserva) {
       await alquiler.reserva.update({ estado }, { transaction });
@@ -356,3 +395,43 @@ export const patchEstadoAlquiler = async (id, estado) => {
     return Alquileres.findByPk(id, { include: incluirAlquiler, transaction });
   });
 };
+
+export const patchEstadoLlaveAlquiler = async (
+  alquilerId,
+  habitacionAlquilerId,
+  estado,
+  usuarioId
+) => sequelize.transaction(async (transaction) => {
+  const alquiler = await Alquileres.findByPk(alquilerId, {
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  });
+  if (!alquiler) throw errorSolicitud('Alquiler no encontrado', 404);
+  if (alquiler.estado !== 'finalizada') {
+    throw errorSolicitud('Las llaves solo se pueden actualizar después del check-out', 409);
+  }
+
+  const habitacionAlquiler = await AlquilerHabitaciones.findOne({
+    where: { id: habitacionAlquilerId, alquiler_id: alquiler.id },
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  });
+  if (!habitacionAlquiler) {
+    throw errorSolicitud('La habitación no pertenece a este alquiler', 404);
+  }
+  if (habitacionAlquiler.estado_llave !== 'pendiente_devolucion') {
+    throw errorSolicitud('Solo se pueden actualizar llaves pendientes de devolución', 409);
+  }
+
+  const devuelta = estado === 'devuelta';
+  await habitacionAlquiler.update({
+    estado_llave: estado,
+    fecha_devolucion_llave: devuelta ? new Date() : null,
+    llave_recibida_por_usuario_id: devuelta ? usuarioId : null
+  }, { transaction });
+
+  return Alquileres.findByPk(alquiler.id, {
+    include: incluirAlquiler,
+    transaction
+  });
+});

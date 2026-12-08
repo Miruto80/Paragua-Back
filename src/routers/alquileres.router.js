@@ -5,11 +5,13 @@ import {
   getAlquilerByIdController,
   getAlquileresController,
   getDatosReservaAlquilerController,
+  patchEstadoLlaveAlquilerController,
   patchEstadoAlquilerController,
   postAlquilerController
 } from '../controllers/alquileres.controller.js';
 import {
   responderErroresAlquiler,
+  validarCambioLlaveAlquiler,
   validarCambioEstadoAlquiler,
   validarCreacionAlquiler,
   validarIdAlquiler,
@@ -55,6 +57,14 @@ router.patch(
   validarCambioEstadoAlquiler,
   responderErroresAlquiler,
   patchEstadoAlquilerController
+);
+router.patch(
+  '/alquileres/:id/llaves/:habitacionAlquilerId',
+  authMiddleware,
+  requireRoles('admin', 'recepcionista'),
+  validarCambioLlaveAlquiler,
+  responderErroresAlquiler,
+  patchEstadoLlaveAlquilerController
 );
 
 export default router;
