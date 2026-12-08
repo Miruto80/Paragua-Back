@@ -53,6 +53,46 @@ const calcularNoches = (fechaEntrada, fechaSalida) => (
     Date.parse(`${fechaEntrada}T00:00:00Z`)) / 86400000
 );
 
+const convertirPagoAEurosCentimos = (pago, tasaCambioVES) => {
+  const monto = Number(pago.monto);
+  if (pago.moneda === 'EUR') return Math.round(monto * 100);
+  if (pago.moneda === 'VES') {
+    const tasaCambio = Number(pago.tasa_cambio ?? tasaCambioVES);
+    if (!Number.isFinite(tasaCambio) || tasaCambio <= 0) {
+      throw errorSolicitud('El pago en VES requiere una tasa de cambio válida', 409);
+    }
+    return Math.round((monto / tasaCambio) * 100);
+  }
+  throw errorSolicitud(`No se puede calcular el saldo de un pago en ${pago.moneda}`, 409);
+};
+
+const obtenerPagosConfirmadosEnEurosCentimos = async (reservaId, transaction) => {
+  const pagos = await Pagos.findAll({
+    attributes: ['monto', 'moneda', 'tasa_cambio'],
+    where: { reserva_id: reservaId, tipo: 'pago', estado: 'confirmado' },
+    transaction
+  });
+  return pagos.reduce(
+    (total, pago) => total + convertirPagoAEurosCentimos(pago),
+    0
+  );
+};
+
+const obtenerTasaCambioEuro = async () => {
+  try {
+    const respuesta = await fetch('https://ve.dolarapi.com/v1/euros/oficial');
+    if (!respuesta.ok) throw new Error(`Error HTTP: ${respuesta.status}`);
+    const datos = await respuesta.json();
+    const tasa = Number(datos.promedio);
+    if (!Number.isFinite(tasa) || tasa <= 0) {
+      throw new Error('La tasa oficial recibida no es válida');
+    }
+    return tasa;
+  } catch (error) {
+    throw errorSolicitud(`No se pudo consultar la tasa oficial del euro: ${error.message}`, 503);
+  }
+};
+
 const cargarReserva = async (id, transaction) => {
   const reserva = await Reservas.findByPk(id, transaction
     ? { transaction, lock: transaction.LOCK.UPDATE }
@@ -63,6 +103,7 @@ const cargarReserva = async (id, transaction) => {
     include: [
       { association: 'cliente' },
       { association: 'habitacion' },
+      { association: 'pagos' },
       { association: 'alquiler', attributes: ['id'] }
     ],
     transaction
@@ -222,22 +263,47 @@ const validarDisponibilidad = async (
   }
 };
 
-const crearPago = async (pago, alquiler, usuarioId, transaction) => {
+const crearPago = async (
+  pago,
+  alquiler,
+  usuarioId,
+  transaction,
+  reservaId = null,
+  tasaCambioVES = null
+) => {
   if (!pago) return;
   const monto = Number(pago.monto);
-  if (monto > Number(alquiler.monto_total)) {
+  const moneda = pago.moneda || 'VES';
+  if (reservaId) {
+    const pagosConfirmadosCentimos = await obtenerPagosConfirmadosEnEurosCentimos(
+      reservaId,
+      transaction
+    );
+    const nuevoPagoCentimos = convertirPagoAEurosCentimos(
+      { ...pago, moneda },
+      tasaCambioVES
+    );
+    const saldoCentimos = Math.max(
+      Math.round(Number(alquiler.monto_total) * 100) - pagosConfirmadosCentimos,
+      0
+    );
+    if (nuevoPagoCentimos > saldoCentimos) {
+      throw errorSolicitud('El monto recibido no puede superar el saldo pendiente de la reserva');
+    }
+  } else if (monto > Number(alquiler.monto_total)) {
     throw errorSolicitud('El monto recibido no puede superar el total del alquiler');
   }
-  const moneda = pago.moneda || 'VES';
 
   await Pagos.create({
     alquiler_id: alquiler.id,
+    reserva_id: reservaId,
     usuario_id: usuarioId || null,
     tipo: 'pago',
     metodo_pago: pago.metodo_pago,
     estado: 'confirmado',
     monto,
     moneda,
+    tasa_cambio: reservaId && moneda === 'VES' ? tasaCambioVES : null,
     referencia: pago.referencia?.trim() || null
   }, { transaction });
 };
@@ -245,6 +311,10 @@ const crearPago = async (pago, alquiler, usuarioId, transaction) => {
 export const postAlquiler = async (datos, usuarioId) => {
   const referenciaReserva = datos.reserva_id ?? datos.reservaId ?? datos.reservationId;
   const reservaId = referenciaReserva ? Number(referenciaReserva) : null;
+  const pago = datos.pago || datos.payment;
+  const tasaCambioVES = reservaId && pago && (pago.moneda || 'VES') === 'VES'
+    ? await obtenerTasaCambioEuro()
+    : null;
 
   return sequelize.transaction(async (transaction) => {
     let reserva = null;
@@ -321,9 +391,20 @@ export const postAlquiler = async (datos, usuarioId) => {
 
     await Promise.all(detalleHabitaciones.map((detalle) => AlquilerHabitaciones.create({
       alquiler_id: alquiler.id,
-      ...detalle
+      ...detalle,
+      estado_llave: 'con_huesped'
     }, { transaction })));
-    await crearPago(datos.pago || datos.payment, alquiler, usuarioId, transaction);
+    await Promise.all(habitaciones.map(({ habitacion }) => (
+      habitacion.update({ estatus: 'ocupada' }, { transaction })
+    )));
+    await crearPago(
+      pago,
+      alquiler,
+      usuarioId,
+      transaction,
+      reserva?.id || null,
+      tasaCambioVES
+    );
 
     if (reserva) {
       await reserva.update({
