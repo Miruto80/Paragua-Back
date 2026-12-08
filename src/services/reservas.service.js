@@ -30,6 +30,92 @@ const errorSolicitud = (mensaje, statusCode = 400) => {
   return error;
 };
 
+const obtenerAbonoConfirmadoEnEuros = async (reservaId, transaction) => {
+  const pagos = await Pagos.findAll({
+    attributes: ['monto', 'moneda', 'tasa_cambio'],
+    where: { reserva_id: reservaId, tipo: 'pago', estado: 'confirmado' },
+    transaction
+  });
+
+  const totalCentimos = pagos.reduce((total, pago) => {
+    const monto = Number(pago.monto);
+    let montoEnEuros;
+    if (pago.moneda === 'EUR') {
+      montoEnEuros = monto;
+    } else if (pago.moneda === 'VES') {
+      const tasaCambio = Number(pago.tasa_cambio);
+      if (!Number.isFinite(tasaCambio) || tasaCambio <= 0) {
+        throw errorSolicitud(
+          'No se puede verificar el abono: falta una tasa de cambio válida en un pago en VES',
+          409
+        );
+      }
+      montoEnEuros = monto / tasaCambio;
+    } else {
+      throw errorSolicitud(
+        `No se puede verificar el abono de un pago en ${pago.moneda}`,
+        409
+      );
+    }
+
+    return total + Math.round((montoEnEuros + Number.EPSILON) * 100);
+  }, 0);
+  return totalCentimos / 100;
+};
+
+const actualizarVencimientoReserva = async (reserva, transaction, fechaHoy) => {
+  if (
+    reserva.estado !== 'pendiente' ||
+    !reserva.fecha_limite_pago ||
+    reserva.fecha_limite_pago >= fechaHoy
+  ) {
+    return false;
+  }
+
+  const abonoConfirmado = await obtenerAbonoConfirmadoEnEuros(reserva.id, transaction);
+  const estado = abonoConfirmado >= Number(reserva.monto_abono_requerido)
+    ? 'confirmada'
+    : 'cancelada';
+  await reserva.update({ estado }, { transaction });
+  return estado === 'cancelada';
+};
+
+const actualizarReservasVencidas = async (transaction) => {
+  const fechaHoy = new Date().toISOString().slice(0, 10);
+  const reservasVencidas = await Reservas.findAll({
+    where: {
+      estado: 'pendiente',
+      fecha_limite_pago: { [Op.lt]: fechaHoy }
+    },
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  });
+
+  for (const reserva of reservasVencidas) {
+    await actualizarVencimientoReserva(reserva, transaction, fechaHoy);
+  }
+
+  const reservasConPagosConfirmados = await Reservas.findAll({
+    attributes: ['id', 'monto_abono_requerido', 'estado'],
+    where: { estado: 'pendiente' },
+    include: [{
+      association: 'pagos',
+      attributes: [],
+      where: { tipo: 'pago', estado: 'confirmado' },
+      required: true
+    }],
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  });
+
+  for (const reserva of reservasConPagosConfirmados) {
+    const abonoConfirmado = await obtenerAbonoConfirmadoEnEuros(reserva.id, transaction);
+    if (abonoConfirmado >= Number(reserva.monto_abono_requerido)) {
+      await reserva.update({ estado: 'confirmada' }, { transaction });
+    }
+  }
+};
+
 const validarDisponibilidad = async (habitaciones, fechaEntrada, fechaSalida, transaction) => {
   const ids = habitaciones.map(({ habitacion_id }) => habitacion_id);
   const disponibles = await Habitaciones.findAll({
@@ -212,7 +298,10 @@ export const crearReservaEnLinea = async (body, archivo) => {
 
 export const getReservas = async () => {
   try {
-    return await Reservas.findAll({ include: incluirRelaciones });
+    return await sequelize.transaction(async (transaction) => {
+      await actualizarReservasVencidas(transaction);
+      return Reservas.findAll({ include: incluirRelaciones, transaction });
+    });
   } catch (error) {
     throw new Error('Error al obtener las reservas', { cause: error });
   }
@@ -220,8 +309,106 @@ export const getReservas = async () => {
 
 export const getReservaById = async (id) => {
   try {
-    return await Reservas.findByPk(id, { include: incluirRelaciones });
+    return await sequelize.transaction(async (transaction) => {
+      await actualizarReservasVencidas(transaction);
+      return Reservas.findByPk(id, { include: incluirRelaciones, transaction });
+    });
   } catch (error) {
     throw new Error('Error al obtener la reserva', { cause: error });
   }
 };
+
+export const patchPagoReserva = async (
+  reservaId,
+  pagoId,
+  estado,
+  motivo,
+  usuarioId
+) => {
+  const resultado = await sequelize.transaction(async (transaction) => {
+    const reserva = await Reservas.findByPk(reservaId, {
+      transaction,
+      lock: transaction.LOCK.UPDATE
+    });
+    if (!reserva) throw errorSolicitud('Reserva no encontrada', 404);
+
+    const pago = await Pagos.findOne({
+      where: { id: pagoId, reserva_id: reserva.id, tipo: 'pago' },
+      transaction,
+      lock: transaction.LOCK.UPDATE
+    });
+    if (!pago) throw errorSolicitud('Pago no encontrado para esta reserva', 404);
+    if (pago.estado !== 'pendiente') {
+      throw errorSolicitud('Solo se pueden revisar pagos pendientes', 409);
+    }
+    if (!['pendiente', 'confirmada'].includes(reserva.estado)) {
+      throw errorSolicitud(
+        'Solo se pueden revisar pagos de reservas pendientes o confirmadas',
+        409
+      );
+    }
+
+    const fechaHoy = new Date().toISOString().slice(0, 10);
+    const vencida = await actualizarVencimientoReserva(reserva, transaction, fechaHoy);
+    if (vencida) return { expirada: true };
+
+    const observaciones = estado === 'anulado'
+      ? [
+        pago.observaciones?.trim(),
+        `Motivo de rechazo: ${motivo.trim()}`
+      ].filter(Boolean).join('\n')
+      : pago.observaciones;
+    await pago.update({
+      estado,
+      usuario_id: usuarioId || pago.usuario_id,
+      observaciones
+    }, { transaction });
+
+    const abonoConfirmado = await obtenerAbonoConfirmadoEnEuros(
+      reserva.id,
+      transaction
+    );
+    await reserva.update({
+      estado: abonoConfirmado >= Number(reserva.monto_abono_requerido)
+        ? 'confirmada'
+        : 'pendiente'
+    }, { transaction });
+
+    return {
+      pago: await Pagos.findByPk(pago.id, { transaction }),
+      reserva: await Reservas.findByPk(reserva.id, { transaction })
+    };
+  });
+
+  if (resultado.expirada) {
+    throw errorSolicitud(
+      'Venció el plazo de pago y la reserva fue cancelada por falta del abono mínimo confirmado',
+      409
+    );
+  }
+  return resultado;
+};
+
+export const patchCancelarReserva = async (id) => sequelize.transaction(async (transaction) => {
+  const reserva = await Reservas.findByPk(id, {
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  });
+  if (!reserva) throw errorSolicitud('Reserva no encontrada', 404);
+  if (reserva.estado === 'cancelada') return reserva;
+  if (!['pendiente', 'confirmada'].includes(reserva.estado)) {
+    throw errorSolicitud('Solo se pueden cancelar reservas pendientes o confirmadas', 409);
+  }
+
+  const alquiler = await Alquileres.findOne({
+    attributes: ['id'],
+    where: { reserva_id: reserva.id },
+    transaction
+  });
+  if (alquiler) {
+    throw errorSolicitud('No se puede cancelar una reserva asociada a un alquiler', 409);
+  }
+
+  await reserva.update({ estado: 'cancelada' }, { transaction });
+  return Reservas.findByPk(id, { include: incluirRelaciones, transaction });
+});

@@ -1,5 +1,5 @@
 import { unlink } from 'node:fs/promises';
-import { body, validationResult } from 'express-validator';
+import { body, param, validationResult } from 'express-validator';
 
 const limpiarComprobanteTemporal = async (req) => {
   if (!req.file?.path) return;
@@ -146,6 +146,40 @@ export const validarCreacionReservaEnLinea = [
   body('acepta_terminos')
     .equals('true')
     .withMessage('Debes aceptar las condiciones para continuar')
+];
+
+export const validarDecisionPagoReserva = [
+  param('id')
+    .isInt({ min: 1 })
+    .withMessage('El id de la reserva debe ser un entero positivo')
+    .toInt(),
+  param('pagoId')
+    .isInt({ min: 1 })
+    .withMessage('El id del pago debe ser un entero positivo')
+    .toInt(),
+  body('estado')
+    .isIn(['confirmado', 'anulado'])
+    .withMessage('El estado del pago debe ser confirmado o anulado'),
+  body('motivo')
+    .custom((motivo, { req }) => (
+      req.body?.estado !== 'anulado' ||
+      (
+        typeof motivo === 'string' &&
+        motivo.trim().length > 0 &&
+        motivo.trim().length <= 500
+      )
+    ))
+    .withMessage('Indica un motivo de rechazo de hasta 500 caracteres')
+    .customSanitizer((motivo) => (
+      typeof motivo === 'string' ? motivo.trim() : motivo
+    ))
+];
+
+export const validarCancelacionReserva = [
+  param('id')
+    .isInt({ min: 1 })
+    .withMessage('El id de la reserva debe ser un entero positivo')
+    .toInt()
 ];
 
 export const validarComprobanteReserva = (req, res, next) => {

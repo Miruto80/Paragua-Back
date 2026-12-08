@@ -1,6 +1,7 @@
 import {
   buscarOCrearCliente,
   getClienteByEmail,
+  getClienteByCedula,
   getClientes
 } from '../services/clientes.service.js';
 
@@ -19,6 +20,18 @@ export const getMeController = async (req, res) => {
       return res.status(404).json({
         message: 'No se encontró un cliente asociado a este usuario'
       });
+    }
+    return res.json(cliente);
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+export const getClienteByCedulaController = async (req, res) => {
+  try {
+    const cliente = await getClienteByCedula(req.params.cedula);
+    if (!cliente) {
+      return res.status(404).json({ message: 'No se encontró un cliente con esa cédula' });
     }
     return res.json(cliente);
   } catch (error) {

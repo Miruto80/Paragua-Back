@@ -21,6 +21,18 @@ export const getClienteByEmail = async (email) => {
   }
 };
 
+export const getClienteByCedula = async (cedula) => {
+  try {
+    return await Clientes.findOne({
+      attributes: ['id', 'nombres', 'apellidos', 'cedula', 'telefono', 'email'],
+      where: { cedula: cedula.trim() }
+    });
+  } catch (error) {
+    console.error('Error al obtener el cliente por cédula:', error);
+    throw error;
+  }
+};
+
 export const buscarOCrearCliente = async (datos = {}) => {
   const documento = datos.cedula || datos.documento;
   const cedula = typeof documento === 'string' ? documento.trim() : '';

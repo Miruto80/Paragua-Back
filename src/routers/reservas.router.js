@@ -2,14 +2,20 @@ import express from 'express';
 import {
   getReservaByIdController,
   getReservasController,
+  patchCancelarReservaController,
+  patchPagoReservaController,
   postReservaEnLineaController
 } from '../controllers/reservas.controller.js';
 import { upload } from '../middlewares/uploadImage.middleware.js';
+import authMiddleware from '../middlewares/auth.midd.js';
+import requireRoles from '../middlewares/requireRoles.midd.js';
 import {
   parsearDatosReserva,
   responderErroresReserva,
+  validarCancelacionReserva,
   validarComprobanteReserva,
-  validarCreacionReservaEnLinea
+  validarCreacionReservaEnLinea,
+  validarDecisionPagoReserva
 } from '../validations/reservas.validation.js';
 
 const router = express.Router();
@@ -30,6 +36,22 @@ router.post(
   responderErroresReserva,
   validarComprobanteReserva,
   postReservaEnLineaController
+);
+router.patch(
+  '/reservas/:id/pagos/:pagoId',
+  authMiddleware,
+  requireRoles('admin', 'recepcionista'),
+  validarDecisionPagoReserva,
+  responderErroresReserva,
+  patchPagoReservaController
+);
+router.patch(
+  '/reservas/:id/cancelar',
+  authMiddleware,
+  requireRoles('admin', 'recepcionista'),
+  validarCancelacionReserva,
+  responderErroresReserva,
+  patchCancelarReservaController
 );
 router.get('/reservas/:id', getReservaByIdController);
 
