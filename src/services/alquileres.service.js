@@ -1,31 +1,358 @@
-import { Alquileres } from '../models/index.js';
+import { Op } from 'sequelize';
+import sequelize from '../database/db.js';
+import {
+  Alquileres,
+  AlquilerHabitaciones,
+  Clientes,
+  Habitaciones,
+  Pagos,
+  Reservas
+} from '../models/index.js';
+
+const incluirAlquiler = [
+  {
+    association: 'cliente',
+    attributes: ['id', 'nombres', 'apellidos', 'cedula', 'telefono', 'email']
+  },
+  { association: 'reserva', attributes: ['id', 'estado'] },
+  {
+    association: 'usuario',
+    attributes: ['id', 'nombres', 'apellidos']
+  },
+  {
+    association: 'habitaciones',
+    attributes: [
+      'id',
+      'habitacion_id',
+      'cantidad_personas',
+      'precio_por_persona',
+      'monto_total',
+      'estado_llave'
+    ],
+    include: [{
+      association: 'habitacion',
+      attributes: ['id', 'numero', 'capacidad']
+    }]
+  },
+  { association: 'pagos' }
+];
+
+const errorSolicitud = (mensaje, statusCode = 400) => {
+  const error = new Error(mensaje);
+  error.statusCode = statusCode;
+  return error;
+};
+
+const calcularNoches = (fechaEntrada, fechaSalida) => (
+  (Date.parse(`${fechaSalida}T00:00:00Z`) -
+    Date.parse(`${fechaEntrada}T00:00:00Z`)) / 86400000
+);
+
+const cargarReserva = async (id, transaction) => {
+  const reserva = await Reservas.findByPk(id, transaction
+    ? { transaction, lock: transaction.LOCK.UPDATE }
+    : undefined);
+  if (!reserva) return null;
+
+  return Reservas.findByPk(id, {
+    include: [
+      { association: 'cliente' },
+      { association: 'habitacion' },
+      { association: 'alquiler', attributes: ['id'] }
+    ],
+    transaction
+  });
+};
 
 export const getAlquileres = async () => {
   try {
     return await Alquileres.findAll({
-      include: [
-        {
-          association: 'cliente',
-          attributes: ['id', 'nombres', 'apellidos', 'cedula']
-        },
-        { association: 'reserva', attributes: ['id'] },
-        {
-          association: 'usuario',
-          attributes: ['id', 'nombres', 'apellidos']
-        },
-        {
-          association: 'habitaciones',
-          attributes: ['id', 'habitacion_id', 'cantidad_personas'],
-          include: [{
-            association: 'habitacion',
-            attributes: ['id', 'numero']
-          }]
-        }
-      ],
+      include: incluirAlquiler,
       order: [['id', 'DESC']]
     });
   } catch (error) {
     console.error('Error al obtener los alquileres:', error);
     throw new Error('Error al obtener los alquileres', { cause: error });
   }
+};
+
+export const getAlquilerById = async (id) => {
+  try {
+    return await Alquileres.findByPk(id, { include: incluirAlquiler });
+  } catch (error) {
+    throw new Error('Error al obtener el alquiler', { cause: error });
+  }
+};
+
+export const getDatosReservaAlquiler = async (id) => {
+  try {
+    const reserva = await cargarReserva(id);
+    if (!reserva) return null;
+
+    return {
+      reserva: reserva.toJSON(),
+      cliente: reserva.cliente,
+      fecha_entrada: reserva.fecha_entrada,
+      fecha_salida: reserva.fecha_salida,
+      noches: reserva.noches,
+      monto_total: reserva.monto_total,
+      con_mascota: reserva.con_mascota,
+      habitaciones: [{
+        habitacion_id: reserva.habitacion_id,
+        numero: reserva.habitacion?.numero,
+        cantidad_personas: reserva.cantidad_personas,
+        precio_por_persona: reserva.precio_por_persona,
+        monto_total: reserva.monto_total
+      }],
+      alquiler_existente: Boolean(reserva.alquiler)
+    };
+  } catch (error) {
+    throw new Error('Error al consultar los datos de la reserva', { cause: error });
+  }
+};
+
+const obtenerCliente = async (datos, transaction) => {
+  const nombres = datos.nombres.trim();
+  const apellidos = datos.apellidos.trim();
+  const cedula = datos.cedula.trim();
+  const telefono = datos.telefono.trim();
+  const email = datos.email?.trim().toLowerCase() || null;
+  const cliente = await Clientes.findOne({ where: { cedula }, transaction });
+  if (cliente) return cliente;
+
+  if (email) {
+    const clientePorCorreo = await Clientes.findOne({ where: { email }, transaction });
+    if (clientePorCorreo) {
+      throw errorSolicitud('El correo electrónico ya está asociado a otro huésped', 409);
+    }
+  }
+  return Clientes.create({
+    nombres,
+    apellidos,
+    cedula,
+    telefono,
+    email,
+    activo: true
+  }, { transaction });
+};
+
+const obtenerHabitaciones = async (selecciones, transaction) => {
+  const identificadores = new Set();
+  const habitaciones = [];
+  for (const seleccion of selecciones) {
+    const habitacion = seleccion.habitacion_id
+      ? await Habitaciones.findByPk(seleccion.habitacion_id, {
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      })
+      : await Habitaciones.findOne({
+        where: { numero: seleccion.numero },
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      });
+
+    if (!habitacion) {
+      throw errorSolicitud(`No se encontró la habitación ${seleccion.numero || seleccion.habitacion_id}`, 404);
+    }
+    if (identificadores.has(habitacion.id)) {
+      throw errorSolicitud('No se puede incluir la misma habitación más de una vez');
+    }
+    identificadores.add(habitacion.id);
+
+    const cantidadPersonas = Number(seleccion.cantidad_personas);
+    const precio = Number(seleccion.precio_por_persona ?? habitacion.precio_por_persona);
+    if (cantidadPersonas > habitacion.capacidad) {
+      throw errorSolicitud(`La cantidad de personas excede la capacidad de la habitación ${habitacion.numero}`);
+    }
+    if (!Number.isFinite(precio) || precio <= 0) {
+      throw errorSolicitud(`La habitación ${habitacion.numero} no tiene una tarifa válida`);
+    }
+    if (habitacion.estatus === 'inactiva') {
+      throw errorSolicitud(`La habitación ${habitacion.numero} no está disponible`, 409);
+    }
+
+    habitaciones.push({ habitacion, cantidadPersonas, precio });
+  }
+  return habitaciones;
+};
+
+const validarDisponibilidad = async (
+  habitaciones,
+  fechaEntrada,
+  fechaSalida,
+  transaction,
+  reservaId = null
+) => {
+  const ids = habitaciones.map(({ habitacion }) => habitacion.id);
+  const whereReservas = {
+    habitacion_id: { [Op.in]: ids },
+    estado: { [Op.notIn]: ['cancelada', 'finalizada'] },
+    fecha_entrada: { [Op.lt]: fechaSalida },
+    fecha_salida: { [Op.gt]: fechaEntrada }
+  };
+  if (reservaId) whereReservas.id = { [Op.ne]: reservaId };
+
+  const reservaOcupante = await Reservas.findOne({
+    attributes: ['id'],
+    where: whereReservas,
+    transaction
+  });
+  const alquilerOcupante = await Alquileres.findOne({
+    attributes: ['id'],
+    include: [{
+      association: 'habitaciones',
+      attributes: [],
+      where: { habitacion_id: { [Op.in]: ids } },
+      required: true
+    }],
+    where: {
+      estado: 'en_curso',
+      fecha_entrada: { [Op.lt]: fechaSalida },
+      fecha_salida: { [Op.gt]: fechaEntrada }
+    },
+    transaction
+  });
+  if (reservaOcupante || alquilerOcupante) {
+    throw errorSolicitud('Una o más habitaciones ya están ocupadas para esas fechas', 409);
+  }
+};
+
+const crearPago = async (pago, alquiler, usuarioId, transaction) => {
+  if (!pago) return;
+  const monto = Number(pago.monto);
+  if (monto > Number(alquiler.monto_total)) {
+    throw errorSolicitud('El monto recibido no puede superar el total del alquiler');
+  }
+  const moneda = pago.moneda || 'VES';
+
+  await Pagos.create({
+    alquiler_id: alquiler.id,
+    usuario_id: usuarioId || null,
+    tipo: 'pago',
+    metodo_pago: pago.metodo_pago,
+    estado: 'confirmado',
+    monto,
+    moneda,
+    referencia: pago.referencia?.trim() || null
+  }, { transaction });
+};
+
+export const postAlquiler = async (datos, usuarioId) => {
+  const referenciaReserva = datos.reserva_id ?? datos.reservaId ?? datos.reservationId;
+  const reservaId = referenciaReserva ? Number(referenciaReserva) : null;
+
+  return sequelize.transaction(async (transaction) => {
+    let reserva = null;
+    if (reservaId) {
+      reserva = await cargarReserva(reservaId, transaction);
+      if (!reserva) throw errorSolicitud('Reserva no encontrada', 404);
+      if (reserva.alquiler) {
+        throw errorSolicitud('La reserva ya tiene un alquiler asociado', 409);
+      }
+      if (['cancelada', 'finalizada', 'en_curso'].includes(reserva.estado)) {
+        throw errorSolicitud('La reserva no se encuentra disponible para check-in', 409);
+      }
+    }
+
+    const fechaEntrada = reserva?.fecha_entrada || datos.fecha_entrada;
+    const fechaSalida = reserva?.fecha_salida || datos.fecha_salida;
+    const noches = calcularNoches(fechaEntrada, fechaSalida);
+    const cliente = reserva?.cliente || await obtenerCliente(
+      datos.cliente || datos.huesped || datos.guest || datos,
+      transaction
+    );
+
+    const habitaciones = reserva
+      ? [{
+        habitacion: await Habitaciones.findByPk(reserva.habitacion_id, {
+          transaction,
+          lock: transaction.LOCK.UPDATE
+        }),
+        cantidadPersonas: reserva.cantidad_personas,
+        precio: Number(reserva.precio_por_persona)
+      }]
+      : await obtenerHabitaciones(datos.habitaciones, transaction);
+    if (habitaciones.some(({ habitacion }) => !habitacion)) {
+      throw errorSolicitud('La habitación de la reserva ya no existe', 409);
+    }
+
+    await validarDisponibilidad(
+      habitaciones,
+      fechaEntrada,
+      fechaSalida,
+      transaction,
+      reserva?.id
+    );
+
+    const detalleHabitaciones = habitaciones.map(({ habitacion, cantidadPersonas, precio }) => ({
+      habitacion_id: habitacion.id,
+      cantidad_personas: cantidadPersonas,
+      precio_por_persona: precio,
+      monto_total: Number((cantidadPersonas * precio * noches).toFixed(2))
+    }));
+    const montoTotal = reserva
+      ? Number(reserva.monto_total)
+      : Number(detalleHabitaciones.reduce((total, item) => total + item.monto_total, 0).toFixed(2));
+    const edad = datos.edad === '' || datos.edad == null ? null : Number(datos.edad);
+    const alquiler = await Alquileres.create({
+      cliente_id: cliente.id,
+      reserva_id: reserva?.id || null,
+      usuario_id: usuarioId || null,
+      fecha_entrada: fechaEntrada,
+      fecha_salida: fechaSalida,
+      noches,
+      nacionalidad: datos.nacionalidad || null,
+      edad,
+      estado_civil: datos.estado_civil || null,
+      ocupacion: datos.ocupacion || null,
+      procedencia: datos.procedencia || null,
+      direccion: datos.direccion || null,
+      vehiculo_numero: datos.vehiculo_numero || null,
+      con_mascota: reserva?.con_mascota ?? Boolean(datos.con_mascota),
+      monto_total: montoTotal,
+      estado: 'en_curso',
+      observaciones: datos.observaciones || null
+    }, { transaction });
+
+    await Promise.all(detalleHabitaciones.map((detalle) => AlquilerHabitaciones.create({
+      alquiler_id: alquiler.id,
+      ...detalle
+    }, { transaction })));
+    await crearPago(datos.pago || datos.payment, alquiler, usuarioId, transaction);
+
+    if (reserva) {
+      await reserva.update({
+        estado: 'en_curso',
+        usuario_id: usuarioId || reserva.usuario_id
+      }, { transaction });
+    }
+
+    return Alquileres.findByPk(alquiler.id, {
+      include: incluirAlquiler,
+      transaction
+    });
+  });
+};
+
+export const patchEstadoAlquiler = async (id, estado) => {
+  return sequelize.transaction(async (transaction) => {
+    const alquilerBloqueado = await Alquileres.findByPk(id, {
+      transaction,
+      lock: transaction.LOCK.UPDATE
+    });
+    if (!alquilerBloqueado) throw errorSolicitud('Alquiler no encontrado', 404);
+    const alquiler = await Alquileres.findByPk(id, {
+      include: [{ association: 'reserva' }],
+      transaction
+    });
+    if (alquiler.estado !== 'en_curso' && alquiler.estado !== estado) {
+      throw errorSolicitud('No se puede cambiar el estado de un alquiler finalizado o cancelado', 409);
+    }
+
+    await alquiler.update({ estado }, { transaction });
+    if (alquiler.reserva) {
+      await alquiler.reserva.update({ estado }, { transaction });
+    }
+    return Alquileres.findByPk(id, { include: incluirAlquiler, transaction });
+  });
 };
