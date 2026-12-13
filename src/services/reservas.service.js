@@ -147,7 +147,7 @@ const validarDisponibilidad = async (habitaciones, fechaEntrada, fechaSalida, tr
       required: true
     }],
     where: {
-      estado: 'en_curso',
+      estado: { [Op.in]: ['en_curso', 'pendiente_checkout'] },
       fecha_entrada: { [Op.lt]: fechaSalida },
       fecha_salida: { [Op.gt]: fechaEntrada }
     },

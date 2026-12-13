@@ -27,6 +27,7 @@ const incluirAlquiler = [
       'cantidad_personas',
       'precio_por_persona',
       'monto_total',
+      'fecha_salida_real',
       'estado_llave',
       'fecha_devolucion_llave',
       'llave_recibida_por_usuario_id'
@@ -52,6 +53,40 @@ const calcularNoches = (fechaEntrada, fechaSalida) => (
   (Date.parse(`${fechaSalida}T00:00:00Z`) -
     Date.parse(`${fechaEntrada}T00:00:00Z`)) / 86400000
 );
+
+const obtenerFechaHoraCaracas = () => {
+  const partes = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Caracas',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date()).map(({ type, value }) => [type, value])
+  );
+  return {
+    fecha: `${partes.year}-${partes.month}-${partes.day}`,
+    hora: Number(partes.hour)
+  };
+};
+
+const actualizarAlquileresVencidos = async (transaction) => {
+  const { fecha, hora } = obtenerFechaHoraCaracas();
+  const salidasVencidas = [{ fecha_salida: { [Op.lt]: fecha } }];
+  if (hora >= 12) salidasVencidas.push({ fecha_salida: fecha });
+
+  await Alquileres.update(
+    { estado: 'pendiente_checkout' },
+    {
+      where: {
+        estado: 'en_curso',
+        [Op.or]: salidasVencidas
+      },
+      transaction
+    }
+  );
+};
 
 const convertirPagoAEurosCentimos = (pago, tasaCambioVES) => {
   const monto = Number(pago.monto);
@@ -112,9 +147,13 @@ const cargarReserva = async (id, transaction) => {
 
 export const getAlquileres = async () => {
   try {
-    return await Alquileres.findAll({
-      include: incluirAlquiler,
-      order: [['id', 'DESC']]
+    return await sequelize.transaction(async (transaction) => {
+      await actualizarAlquileresVencidos(transaction);
+      return Alquileres.findAll({
+        include: incluirAlquiler,
+        order: [['id', 'DESC']],
+        transaction
+      });
     });
   } catch (error) {
     console.error('Error al obtener los alquileres:', error);
@@ -124,7 +163,10 @@ export const getAlquileres = async () => {
 
 export const getAlquilerById = async (id) => {
   try {
-    return await Alquileres.findByPk(id, { include: incluirAlquiler });
+    return await sequelize.transaction(async (transaction) => {
+      await actualizarAlquileresVencidos(transaction);
+      return Alquileres.findByPk(id, { include: incluirAlquiler, transaction });
+    });
   } catch (error) {
     throw new Error('Error al obtener el alquiler', { cause: error });
   }
@@ -252,7 +294,7 @@ const validarDisponibilidad = async (
       required: true
     }],
     where: {
-      estado: 'en_curso',
+      estado: { [Op.in]: ['en_curso', 'pendiente_checkout'] },
       fecha_entrada: { [Op.lt]: fechaSalida },
       fecha_salida: { [Op.gt]: fechaEntrada }
     },
@@ -436,7 +478,10 @@ export const patchEstadoAlquiler = async (
       include: [{ association: 'reserva' }],
       transaction
     });
-    if (alquiler.estado !== 'en_curso' && alquiler.estado !== estado) {
+    if (
+      !['en_curso', 'pendiente_checkout'].includes(alquiler.estado) &&
+      alquiler.estado !== estado
+    ) {
       throw errorSolicitud('No se puede cambiar el estado de un alquiler finalizado o cancelado', 409);
     }
 
@@ -458,14 +503,18 @@ export const patchEstadoAlquiler = async (
         throw errorSolicitud('Una o más llaves no pertenecen a este alquiler', 400);
       }
 
+      const fechaSalidaReal = new Date();
       for (const habitacion of habitaciones) {
-        if (habitacion.estado_llave !== 'con_huesped') continue;
-        const devuelta = idsDevueltas.has(Number(habitacion.id));
-        await habitacion.update({
-          estado_llave: devuelta ? 'devuelta' : 'pendiente_devolucion',
-          fecha_devolucion_llave: devuelta ? new Date() : null,
-          llave_recibida_por_usuario_id: devuelta ? usuarioId : null
-        }, { transaction });
+        const actualizacion = { fecha_salida_real: fechaSalidaReal };
+        if (habitacion.estado_llave === 'con_huesped') {
+          const devuelta = idsDevueltas.has(Number(habitacion.id));
+          Object.assign(actualizacion, {
+            estado_llave: devuelta ? 'devuelta' : 'pendiente_devolucion',
+            fecha_devolucion_llave: devuelta ? fechaSalidaReal : null,
+            llave_recibida_por_usuario_id: devuelta ? usuarioId : null
+          });
+        }
+        await habitacion.update(actualizacion, { transaction });
       }
     }
 

@@ -23,7 +23,7 @@ export const Alquileres = sequelize.define('Alquileres', {
     validate: { min: 0 }
   },
   estado: {
-    type: DataTypes.ENUM('en_curso', 'finalizada', 'cancelada'),
+    type: DataTypes.ENUM('en_curso', 'pendiente_checkout', 'finalizada', 'cancelada'),
     allowNull: false,
     defaultValue: 'en_curso'
   },

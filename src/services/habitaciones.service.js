@@ -292,7 +292,7 @@ export const getHabitacionesDisponibles = async (fechaEntrada, fechaSalida) => {
         where: {
           fecha_entrada: { [Op.lt]: fechaSalida },
           fecha_salida: { [Op.gt]: fechaEntrada },
-          estado: 'en_curso'
+          estado: { [Op.in]: ['en_curso', 'pendiente_checkout'] }
         }
       });
       const reservadas = new Set(reservas.map(({ habitacion_id }) => Number(habitacion_id)));

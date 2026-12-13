@@ -39,6 +39,9 @@ export const connectDatabase = async () => {
     await sequelize.authenticate();
     associateAllModels();
     await sequelize.sync({ force: false });
+    await sequelize.query(
+      'ALTER TYPE "enum_alquileres_estado" ADD VALUE IF NOT EXISTS \'pendiente_checkout\''
+    );
     console.log('Coneccion establecida correctamente.');
     await seedInitialData();
     console.log('Datos de la semilla creados.');
