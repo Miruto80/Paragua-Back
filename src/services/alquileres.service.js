@@ -436,9 +436,6 @@ export const postAlquiler = async (datos, usuarioId) => {
       ...detalle,
       estado_llave: 'con_huesped'
     }, { transaction })));
-    await Promise.all(habitaciones.map(({ habitacion }) => (
-      habitacion.update({ estatus: 'ocupada' }, { transaction })
-    )));
     await crearPago(
       pago,
       alquiler,
