@@ -13,6 +13,12 @@ const imagenesDirectory = path.resolve(
 const incluirImagenes = [{ association: 'imagenes' }];
 const rutaImagenPublica = '/uploads/habitaciones/';
 
+const quitarDestacada = (habitacionesData) => {
+  const datosHabitacion = { ...habitacionesData };
+  delete datosHabitacion.destacada;
+  return datosHabitacion;
+};
+
 const limpiarRutas = async (rutas) => {
   await Promise.all(rutas.map(async (ruta) => {
     try {
@@ -80,7 +86,10 @@ export const postHabitaciones = async (habitacionesData, archivos = []) => {
   const rutasGuardadas = [];
   try {
     return await sequelize.transaction(async (transaction) => {
-      const habitacion = await Habitaciones.create(habitacionesData, { transaction });
+      const habitacion = await Habitaciones.create(
+        quitarDestacada(habitacionesData),
+        { transaction }
+      );
       rutasGuardadas.push(...await guardarImagenes(habitacion.id, archivos, transaction));
       return Habitaciones.findByPk(habitacion.id, {
         include: incluirImagenes,
@@ -113,6 +122,18 @@ export const getHabitacionByCapacidad = async (capacidad) => {
   }
 };
 
+export const getHabitacionesDestacadas = async () => {
+  try {
+    return await Habitaciones.findAll({
+      where: { destacada: true },
+      include: incluirImagenes
+    });
+  }
+  catch (error) {
+    throw new Error('Error al obtener la habitación destacada');
+  }
+};
+
 export const putHabitacion = async (id, habitacionesData, archivos = []) => {
   const rutasGuardadas = [];
   try {
@@ -122,7 +143,7 @@ export const putHabitacion = async (id, habitacionesData, archivos = []) => {
         throw new Error('Habitación no encontrada');
       }
 
-      await habitacion.update(habitacionesData, { transaction });
+      await habitacion.update(quitarDestacada(habitacionesData), { transaction });
       rutasGuardadas.push(...await guardarImagenes(habitacion.id, archivos, transaction));
       return Habitaciones.findByPk(habitacion.id, {
         include: incluirImagenes,
@@ -262,6 +283,25 @@ export const cambiarEstadoHabitacion = async (id, estado) => {
   } catch (error) {
     if (error.message === 'Habitación no encontrada') throw error;
     throw new Error('Error al cambiar el estado de la habitación');
+  }
+};
+
+export const cambiarDestacadaHabitacion = async (id, destacada) => {
+  if (typeof destacada !== 'boolean') {
+    throw new Error('El campo destacada debe ser un valor booleano');
+  }
+
+  try {
+    const habitacion = await Habitaciones.findByPk(id);
+    if (!habitacion) {
+      throw new Error('Habitación no encontrada');
+    }
+
+    await habitacion.update({ destacada });
+    return await Habitaciones.findByPk(id, { include: incluirImagenes });
+  } catch (error) {
+    if (error.message === 'Habitación no encontrada') throw error;
+    throw new Error('Error al cambiar la habitación destacada');
   }
 };
 

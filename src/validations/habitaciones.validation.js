@@ -93,6 +93,14 @@ export const validarCambioEstadoHabitacion = [
   body('estado').isIn(estadosValidos).withMessage(`El estado debe ser uno de: ${estadosValidos.join(', ')}`)
 ];
 
+export const validarCambioDestacadaHabitacion = [
+  ...validarIdHabitacion,
+  body('destacada')
+    .isBoolean()
+    .withMessage('La destacada debe ser un valor booleano')
+    .toBoolean()
+];
+
 export const responderErroresValidacion = (req, res, next) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {

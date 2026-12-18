@@ -1,4 +1,5 @@
 import {
+  cambiarDestacadaHabitacion,
   cambiarEstadoHabitacion,
   deleteImagenHabitacion,
   deleteHabitacion,
@@ -8,7 +9,8 @@ import {
   getHabitaciones,
   getHabitacionesDisponibles,
   postHabitaciones,
-  putHabitacion
+  putHabitacion,
+  getHabitacionesDestacadas
 } from '../services/habitaciones.service.js';
 
 const handleError = (res, error) => {
@@ -21,6 +23,15 @@ const handleError = (res, error) => {
 export const getHabitacionesController = async (_req, res) => {
   try {
     res.json(await getHabitaciones());
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+export const getHabitacionesDestacadasController = async (_req, res) => {
+  try {
+    const habitaciones = await getHabitacionesDestacadas();
+    res.json(habitaciones);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -97,6 +108,16 @@ export const cambiarEstadoHabitacionController = async (req, res) => {
 
   try {
     res.json(await cambiarEstadoHabitacion(req.params.id, estado));
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+export const cambiarDestacadaHabitacionController = async (req, res) => {
+  const { destacada } = req.body || {};
+
+  try {
+    res.json(await cambiarDestacadaHabitacion(req.params.id, destacada));
   } catch (error) {
     return handleError(res, error);
   }

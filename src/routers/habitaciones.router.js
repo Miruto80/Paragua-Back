@@ -3,6 +3,7 @@ import multer from 'multer';
 import { unlink } from 'node:fs/promises';
 import { validationResult } from 'express-validator';
 import {
+  cambiarDestacadaHabitacionController,
   cambiarEstadoHabitacionController,
   deleteImagenHabitacionController,
   deleteHabitacionController,
@@ -12,11 +13,13 @@ import {
   getHabitacionesController,
   getHabitacionesDisponiblesController,
   postHabitacionesController,
-  putHabitacionController
+  putHabitacionController,
+  getHabitacionesDestacadasController
 } from '../controllers/habitaciones.controller.js';
 import {
   responderErroresValidacion,
   validarActualizacionHabitacion,
+  validarCambioDestacadaHabitacion,
   validarCambioEstadoHabitacion,
   validarCapacidadHabitacion,
   validarCreacionHabitacion,
@@ -44,6 +47,7 @@ const responderErroresHabitacion = async (req, res, next) => {
   return res.status(400).json({ errors: errors.array() });
 };
 
+router.get('/habitaciones/destacadas', getHabitacionesDestacadasController);
 router.get('/habitaciones', getHabitacionesController);
 router.patch(
   '/habitaciones/:id/imagenes/:imagenId/principal',
@@ -80,6 +84,12 @@ router.put(
   putHabitacionController
 );
 router.delete('/habitaciones/:id', validarIdHabitacion, responderErroresValidacion, deleteHabitacionController);
+router.patch(
+  '/habitaciones/:id/destacada',
+  validarCambioDestacadaHabitacion,
+  responderErroresValidacion,
+  cambiarDestacadaHabitacionController
+);
 router.patch('/habitaciones/:id/estado', validarCambioEstadoHabitacion, responderErroresValidacion, cambiarEstadoHabitacionController);
 
 router.use((error, _req, res, next) => {

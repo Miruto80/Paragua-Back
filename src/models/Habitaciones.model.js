@@ -21,7 +21,8 @@ export const Habitaciones = sequelize.define('Habitaciones', {
     type: DataTypes.ENUM('activa', 'inactiva', 'limpieza', 'ocupada', 'reservada'),
     allowNull: false,
     defaultValue: 'activa'
-  }
+  },
+  destacada: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
 }, { tableName: 'habitaciones' });
 
 export const associateHabitaciones = (models = sequelize.models) => {
