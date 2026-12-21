@@ -11,6 +11,7 @@ import {
   Pagos,
   Reservas
 } from '../models/index.js';
+import { buscarOCrearCliente } from './clientes.service.js';
 
 const incluirRelaciones = [
   { association: 'cliente' },
@@ -159,6 +160,48 @@ const validarDisponibilidad = async (habitaciones, fechaEntrada, fechaSalida, tr
   return disponibles;
 };
 
+const obtenerClientePresencial = async (datosCliente) => {
+  const clienteExistente = await Clientes.findOne({
+    where: { cedula: datosCliente.cedula.trim() }
+  });
+  if (clienteExistente) return clienteExistente;
+
+  try {
+    return await buscarOCrearCliente(datosCliente);
+  } catch (error) {
+    if (error.message?.startsWith('Ya existe un cliente')) error.statusCode = 409;
+    throw error;
+  }
+};
+
+const aCentimos = (valor) => Math.round((Number(valor) + Number.EPSILON) * 100);
+
+// Reparte un pago único entre las reservas de un grupo (todo en céntimos).
+// Primero cubre el abono mínimo de cada habitación y el excedente se reparte
+// en proporción al saldo que le queda a cada una, sin pasar de su total.
+const repartirPago = (montoCentimos, detalles) => {
+  const asignado = detalles.map(({ abonoCentimos }) => abonoCentimos);
+  let excedente = montoCentimos - asignado.reduce((suma, centimos) => suma + centimos, 0);
+  const saldos = detalles.map(({ totalCentimos, abonoCentimos }) => totalCentimos - abonoCentimos);
+  const saldoTotal = saldos.reduce((suma, centimos) => suma + centimos, 0);
+
+  if (excedente > 0 && saldoTotal > 0) {
+    const excedenteInicial = excedente;
+    saldos.forEach((saldo, indice) => {
+      const extra = Math.min(saldo, Math.floor((excedenteInicial * saldo) / saldoTotal));
+      asignado[indice] += extra;
+      excedente -= extra;
+    });
+    for (let indice = 0; excedente > 0 && indice < asignado.length; indice += 1) {
+      const libre = detalles[indice].totalCentimos - asignado[indice];
+      const extra = Math.min(libre, excedente);
+      asignado[indice] += extra;
+      excedente -= extra;
+    }
+  }
+  return asignado;
+};
+
 export const crearReservaEnLinea = async (body, archivo) => {
   let archivoMovido = false;
   let rutaArchivo;
@@ -294,6 +337,116 @@ export const crearReservaEnLinea = async (body, archivo) => {
     }
     throw error;
   }
+};
+
+export const crearReservaPresencial = async (body, usuarioId = null) => {
+  const solicitud = {
+    cliente: body.cliente,
+    habitaciones: body.habitaciones,
+    fechaEntrada: body.fecha_entrada,
+    fechaSalida: body.fecha_salida,
+    pago: body.pago
+  };
+  const noches = (Date.parse(`${solicitud.fechaSalida}T00:00:00Z`) -
+    Date.parse(`${solicitud.fechaEntrada}T00:00:00Z`)) / 86400000;
+
+  const cliente = await obtenerClientePresencial(solicitud.cliente);
+
+  return sequelize.transaction(async (transaction) => {
+    const habitacionesDisponibles = await validarDisponibilidad(
+      solicitud.habitaciones,
+      solicitud.fechaEntrada,
+      solicitud.fechaSalida,
+      transaction
+    );
+    const habitacionesPorId = new Map(
+      habitacionesDisponibles.map((habitacion) => [Number(habitacion.id), habitacion])
+    );
+    const grupoId = randomUUID();
+
+    // Los precios salen siempre de la base de datos, nunca del cliente.
+    const detalles = solicitud.habitaciones.map((seleccion) => {
+      const habitacion = habitacionesPorId.get(seleccion.habitacion_id);
+      if (seleccion.cantidad_personas > habitacion.capacidad) {
+        throw errorSolicitud(`La habitación ${habitacion.numero} no tiene capacidad para ese grupo`);
+      }
+      const precio = Number(habitacion.precio_por_persona);
+      if (!Number.isFinite(precio) || precio <= 0) {
+        throw errorSolicitud(`La habitación ${habitacion.numero} no tiene una tarifa válida`);
+      }
+      const montoTotal = Number((precio * seleccion.cantidad_personas * noches).toFixed(2));
+      const montoAbono = Number((montoTotal * 0.2).toFixed(2));
+      return {
+        habitacion,
+        cantidadPersonas: seleccion.cantidad_personas,
+        precio,
+        montoTotal,
+        montoAbono,
+        totalCentimos: aCentimos(montoTotal),
+        abonoCentimos: aCentimos(montoAbono)
+      };
+    });
+
+    let pagosCentimos = null;
+    if (solicitud.pago) {
+      const totalCentimos = detalles.reduce((suma, { totalCentimos: valor }) => suma + valor, 0);
+      const abonoCentimos = detalles.reduce((suma, { abonoCentimos: valor }) => suma + valor, 0);
+      const montoCentimos = solicitud.pago.monto == null
+        ? abonoCentimos
+        : aCentimos(solicitud.pago.monto);
+      if (montoCentimos < abonoCentimos) {
+        throw errorSolicitud('El abono debe ser igual o mayor al 20% del total de la reserva');
+      }
+      if (montoCentimos > totalCentimos) {
+        throw errorSolicitud('El abono no puede superar el total de la reserva');
+      }
+      pagosCentimos = repartirPago(montoCentimos, detalles);
+    }
+
+    for (const [indice, detalle] of detalles.entries()) {
+      const pagoCentimos = pagosCentimos?.[indice] ?? 0;
+      const abonoCubierto = pagosCentimos !== null && pagoCentimos >= detalle.abonoCentimos;
+      const reserva = await Reservas.create({
+        grupo_id: grupoId,
+        cliente_id: cliente.id,
+        habitacion_id: detalle.habitacion.id,
+        usuario_id: usuarioId,
+        fecha_entrada: solicitud.fechaEntrada,
+        fecha_salida: solicitud.fechaSalida,
+        cantidad_personas: detalle.cantidadPersonas,
+        noches,
+        precio_por_persona: detalle.precio,
+        monto_total: detalle.montoTotal,
+        monto_abono_requerido: detalle.montoAbono,
+        modalidad: 'presencial',
+        estado: abonoCubierto ? 'confirmada' : 'pendiente'
+      }, { transaction });
+
+      if (pagoCentimos > 0) {
+        // El pago se recibe en recepción, así que entra ya confirmado.
+        await Pagos.create({
+          reserva_id: reserva.id,
+          usuario_id: usuarioId,
+          tipo: 'pago',
+          metodo_pago: solicitud.pago.metodo_pago,
+          estado: 'confirmado',
+          monto: pagoCentimos / 100,
+          moneda: 'EUR',
+          referencia: solicitud.pago.referencia || null,
+          observaciones: detalles.length > 1
+            ? `Pago presencial repartido entre ${detalles.length} habitaciones (grupo ${grupoId})`
+            : null
+        }, { transaction });
+      }
+    }
+
+    return Reservas.findAll({
+      where: { grupo_id: grupoId },
+      include: incluirRelaciones,
+      order: [['id', 'ASC']],
+      transaction
+    });
+  });
 };
 
 export const getReservas = async () => {

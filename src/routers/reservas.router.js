@@ -4,7 +4,8 @@ import {
   getReservasController,
   patchCancelarReservaController,
   patchPagoReservaController,
-  postReservaEnLineaController
+  postReservaEnLineaController,
+  postReservaPresencialController
 } from '../controllers/reservas.controller.js';
 import { upload } from '../middlewares/uploadImage.middleware.js';
 import authMiddleware from '../middlewares/auth.midd.js';
@@ -15,7 +16,8 @@ import {
   validarCancelacionReserva,
   validarComprobanteReserva,
   validarCreacionReservaEnLinea,
-  validarDecisionPagoReserva
+  validarDecisionPagoReserva,
+  validarCreacionReservaPresencial
 } from '../validations/reservas.validation.js';
 
 const router = express.Router();
@@ -36,6 +38,15 @@ router.post(
   responderErroresReserva,
   validarComprobanteReserva,
   postReservaEnLineaController
+);
+router.post(
+  '/reservas/presencial',
+  authMiddleware,
+  requireRoles('admin', 'recepcionista'),
+  parsearDatosReserva,
+  validarCreacionReservaPresencial,
+  responderErroresReserva,
+  postReservaPresencialController
 );
 router.patch(
   '/reservas/:id/pagos/:pagoId',

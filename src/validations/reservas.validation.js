@@ -12,25 +12,7 @@ const limpiarComprobanteTemporal = async (req) => {
   }
 };
 
-export const parsearDatosReserva = async (req, res, next) => {
-  req.body = req.body || {};
-  try {
-    req.body.cliente = typeof req.body.cliente === 'string'
-      ? JSON.parse(req.body.cliente)
-      : req.body.cliente ?? {};
-    req.body.habitaciones = typeof req.body.habitaciones === 'string'
-      ? JSON.parse(req.body.habitaciones)
-      : req.body.habitaciones ?? [];
-    return next();
-  } catch {
-    await limpiarComprobanteTemporal(req);
-    return res.status(400).json({
-      message: 'Los datos del cliente o de las habitaciones no son válidos'
-    });
-  }
-};
-
-export const validarCreacionReservaEnLinea = [
+const reglasFechasReserva = [
   body('fecha_entrada')
     .isISO8601({ strict: true })
     .withMessage('La fecha de entrada debe tener formato YYYY-MM-DD')
@@ -42,7 +24,10 @@ export const validarCreacionReservaEnLinea = [
     .withMessage('La fecha de salida debe tener formato YYYY-MM-DD')
     .bail()
     .custom((value, { req }) => value > req.body.fecha_entrada)
-    .withMessage('La fecha de salida debe ser posterior a la fecha de entrada'),
+    .withMessage('La fecha de salida debe ser posterior a la fecha de entrada')
+];
+
+const reglasClienteReserva = [
   body('cliente')
     .isObject()
     .withMessage('Los datos del huésped no son válidos'),
@@ -81,7 +66,10 @@ export const validarCreacionReservaEnLinea = [
       value === '' ||
       (typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()))
     ))
-    .withMessage('El correo electrónico del huésped no es válido'),
+    .withMessage('El correo electrónico del huésped no es válido')
+];
+
+const reglasHabitacionesReserva = [
   body('habitaciones')
     .isArray({ min: 1, max: 10 })
     .withMessage('Agrega entre 1 y 10 habitaciones a la reserva')
@@ -116,7 +104,31 @@ export const validarCreacionReservaEnLinea = [
             : habitacion
         ))
         : habitaciones
-    )),
+    ))
+];
+
+export const parsearDatosReserva = async (req, res, next) => {
+  req.body = req.body || {};
+  try {
+    req.body.cliente = typeof req.body.cliente === 'string'
+      ? JSON.parse(req.body.cliente)
+      : req.body.cliente ?? {};
+    req.body.habitaciones = typeof req.body.habitaciones === 'string'
+      ? JSON.parse(req.body.habitaciones)
+      : req.body.habitaciones ?? [];
+    return next();
+  } catch {
+    await limpiarComprobanteTemporal(req);
+    return res.status(400).json({
+      message: 'Los datos del cliente o de las habitaciones no son válidos'
+    });
+  }
+};
+
+export const validarCreacionReservaEnLinea = [
+  ...reglasFechasReserva,
+  ...reglasClienteReserva,
+  ...reglasHabitacionesReserva,
   body('banco_origen')
     .isString()
     .withMessage('Completa el banco de origen')
@@ -146,6 +158,39 @@ export const validarCreacionReservaEnLinea = [
   body('acepta_terminos')
     .equals('true')
     .withMessage('Debes aceptar las condiciones para continuar')
+];
+
+export const validarCreacionReservaPresencial = [
+  ...reglasFechasReserva,
+  ...reglasClienteReserva,
+  ...reglasHabitacionesReserva,
+  body('pago')
+    .optional({ nullable: true })
+    .isObject()
+    .withMessage('Los datos del pago no son válidos'),
+  body('pago.metodo_pago')
+    .if(body('pago').exists({ checkNull: true }))
+    .isString()
+    .withMessage('Indica el método de pago')
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage('Indica el método de pago'),
+  body('pago.monto')
+    .if(body('pago').exists({ checkNull: true }))
+    .optional({ nullable: true })
+    .isFloat({ gt: 0 })
+    .withMessage('El monto del pago debe ser un número mayor a 0')
+    .toFloat(),
+  body('pago.referencia')
+    .if(body('pago').exists({ checkNull: true }))
+    .optional({ nullable: true, checkFalsy: true })
+    .isString()
+    .withMessage('La referencia del pago debe ser texto')
+    .bail()
+    .trim()
+    .isLength({ min: 4, max: 30 })
+    .withMessage('La referencia del pago debe tener entre 4 y 30 caracteres')
 ];
 
 export const validarDecisionPagoReserva = [

@@ -1,5 +1,6 @@
 import {
   crearReservaEnLinea,
+  crearReservaPresencial,
   getReservaById,
   getReservas,
   patchCancelarReserva,
@@ -34,6 +35,18 @@ export const postReservaEnLineaController = async (req, res) => {
     return res.status(error.statusCode || 400).json({ message: error.message });
   }
 };
+
+export const postReservaPresencialController = async (req, res) => {
+  try {
+    const usuarioId = req.user?.id ?? null;
+    const reservas = await crearReservaPresencial(req.body || {}, usuarioId);
+    return res.status(201).json({ reservas });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ message: error.message });
+  }
+};
+ 
+
 
 export const patchPagoReservaController = async (req, res) => {
   try {
