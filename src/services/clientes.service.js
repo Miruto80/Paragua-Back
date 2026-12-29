@@ -1,5 +1,5 @@
 import { Op } from 'sequelize';
-import { Clientes } from '../models/index.js';
+import { Clientes, Usuarios } from '../models/index.js';
 
 export const getClientes = async () => {
   try {
@@ -75,4 +75,37 @@ export const buscarOCrearCliente = async (datos = {}) => {
     console.error('Error al buscar o crear el cliente:', error);
     throw error;
   }
+};
+
+export const getClienteByUsuarioAuth = async ({ id, email, cedula } = {}) => {
+  let correo = email ? String(email).trim().toLowerCase() : null;
+  let doc = cedula ? String(cedula).trim() : null;
+
+  // Fallback si el JWT solo trae { id } (usuario_id)
+  if ((!correo && !doc) && id) {
+    const usuario = await Usuarios.findByPk(id, {
+      attributes: ['id', 'email', 'cedula'],
+    });
+    if (usuario) {
+      correo = usuario.email ? String(usuario.email).trim().toLowerCase() : null;
+      doc = usuario.cedula ? String(usuario.cedula).trim() : null;
+    }
+  }
+
+  if (correo) {
+    const porEmail = await Clientes.findOne({
+      attributes: ['id', 'email', 'cedula'],
+      where: { email: correo },
+    });
+    if (porEmail) return porEmail;
+  }
+
+  if (doc) {
+    return Clientes.findOne({
+      attributes: ['id', 'email', 'cedula'],
+      where: { cedula: doc },
+    });
+  }
+
+  return null;
 };

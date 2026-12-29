@@ -5,7 +5,8 @@ import {
   patchCancelarReservaController,
   patchPagoReservaController,
   postReservaEnLineaController,
-  postReservaPresencialController
+  postReservaPresencialController,
+  getMisReservasController
 } from '../controllers/reservas.controller.js';
 import { upload } from '../middlewares/uploadImage.middleware.js';
 import authMiddleware from '../middlewares/auth.midd.js';
@@ -64,6 +65,8 @@ router.patch(
   responderErroresReserva,
   patchCancelarReservaController
 );
+router.get('/reservas/mis-reservas', authMiddleware, getMisReservasController);
+
 router.get('/reservas/:id', getReservaByIdController);
 
 export default router;

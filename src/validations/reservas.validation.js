@@ -12,12 +12,22 @@ const limpiarComprobanteTemporal = async (req) => {
   }
 };
 
+const metodosPago = ['efectivo', 'transferencia', 'tarjeta', 'pago_movil', 'otro'];
+
+// Fecha de hoy en Venezuela (YYYY-MM-DD), para no depender de la zona horaria del servidor.
+const hoyEnCaracas = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Caracas',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+}).format(new Date());
+
 const reglasFechasReserva = [
   body('fecha_entrada')
     .isISO8601({ strict: true })
     .withMessage('La fecha de entrada debe tener formato YYYY-MM-DD')
     .bail()
-    .custom((value) => value >= new Date().toISOString().slice(0, 10))
+    .custom((value) => value >= hoyEnCaracas())
     .withMessage('La fecha de entrada no puede estar en el pasado'),
   body('fecha_salida')
     .isISO8601({ strict: true })
@@ -174,8 +184,8 @@ export const validarCreacionReservaPresencial = [
     .withMessage('Indica el método de pago')
     .bail()
     .trim()
-    .notEmpty()
-    .withMessage('Indica el método de pago'),
+    .isIn(metodosPago)
+    .withMessage(`El método de pago debe ser uno de: ${metodosPago.join(', ')}`),
   body('pago.monto')
     .if(body('pago').exists({ checkNull: true }))
     .optional({ nullable: true })

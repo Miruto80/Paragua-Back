@@ -11,7 +11,7 @@ import {
   Pagos,
   Reservas
 } from '../models/index.js';
-import { buscarOCrearCliente } from './clientes.service.js';
+import { buscarOCrearCliente, getClienteByUsuarioAuth } from './clientes.service.js';
 
 const incluirRelaciones = [
   { association: 'cliente' },
@@ -468,6 +468,141 @@ export const getReservaById = async (id) => {
     });
   } catch (error) {
     throw new Error('Error al obtener la reserva', { cause: error });
+  }
+};
+
+const extraerMotivoRechazo = (observaciones) => {
+  if (!observaciones) return null;
+  const linea = String(observaciones)
+    .split('\n')
+    .find((l) => l.trim().startsWith('Motivo de rechazo:'));
+  return linea ? linea.replace(/^Motivo de rechazo:\s*/i, '').trim() : null;
+};
+
+const incluirRelacionesMisReservas = [
+  {
+    association: 'habitacion',
+    attributes: ['id', 'numero', 'piso', 'capacidad', 'descripcion']
+  },
+  {
+    association: 'pagos',
+    attributes: { exclude: ['usuario_id', 'alquiler_id'] },
+    separate: true,
+    order: [['created_at', 'DESC'], ['id', 'DESC']],
+    required: false
+  }
+];
+
+const ESTADO_PRIORIDAD = {
+  pendiente: 1,
+  confirmada: 2,
+  en_curso: 3,
+  finalizada: 4,
+  cancelada: 5
+};
+
+const PAGO_PRIORIDAD = {
+  anulado: 1,
+  pendiente: 2,
+  confirmado: 3
+};
+
+const resolverEstadoGrupo = (estados) => (
+  [...estados].sort(
+    (a, b) => (ESTADO_PRIORIDAD[a] ?? 99) - (ESTADO_PRIORIDAD[b] ?? 99)
+  )[0] || 'pendiente'
+);
+
+export const getMisReservas = async (usuarioAuth) => {
+  try {
+    const cliente = await getClienteByUsuarioAuth(usuarioAuth);
+    if (!cliente) return [];
+
+    const filas = await sequelize.transaction(async (transaction) => {
+      await actualizarReservasVencidas(transaction);
+      return Reservas.findAll({
+        where: { cliente_id: cliente.id },
+        include: incluirRelacionesMisReservas,
+        order: [['fecha_entrada', 'DESC'], ['id', 'DESC']],
+        transaction
+      });
+    });
+
+    const grupos = new Map();
+
+    for (const fila of filas) {
+      const clave = fila.grupo_id || `res-${fila.id}`;
+      const subtotal = Number(fila.monto_total || 0);
+      const abono = Number(fila.monto_abono_requerido || 0);
+
+      if (!grupos.has(clave)) {
+        const codigoCorto = String(fila.grupo_id || fila.id).slice(0, 8).toUpperCase();
+        grupos.set(clave, {
+          grupo_id: clave,
+          codigo: `LP-${codigoCorto}`,
+          fecha_entrada: fila.fecha_entrada,
+          fecha_salida: fila.fecha_salida,
+          noches: Number(fila.noches || 1),
+          modalidad: fila.modalidad,
+          estados: new Set([fila.estado]),
+          estado: fila.estado,
+          habitaciones: [],
+          monto_total: 0,
+          monto_abono_requerido: 0,
+          pagos: [],
+          _pagosVistos: new Set()
+        });
+      }
+
+      const grupo = grupos.get(clave);
+      grupo.estados.add(fila.estado);
+      grupo.estado = resolverEstadoGrupo(grupo.estados);
+      grupo.monto_total = Number((grupo.monto_total + subtotal).toFixed(2));
+      grupo.monto_abono_requerido = Number((grupo.monto_abono_requerido + abono).toFixed(2));
+
+      grupo.habitaciones.push({
+        id: fila.id,
+        habitacion_id: fila.habitacion_id,
+        numero: fila.habitacion?.numero ?? String(fila.habitacion_id),
+        cantidad_personas: Number(fila.cantidad_personas || 1),
+        subtotal,
+        estado: fila.estado
+      });
+
+      for (const pago of fila.pagos || []) {
+        if (grupo._pagosVistos.has(pago.id)) continue;
+        grupo._pagosVistos.add(pago.id);
+
+        const montoNum = Number(pago.monto || 0);
+        const tasa = Number(pago.tasa_cambio || 0);
+        const montoEur = pago.moneda === 'VES' && tasa > 0
+          ? Number((montoNum / tasa).toFixed(2))
+          : montoNum;
+
+        grupo.pagos.push({
+          id: pago.id,
+          estado: pago.estado,
+          monto: montoEur,
+          moneda_original: pago.moneda,
+          monto_original: montoNum,
+          referencia: pago.referencia,
+          metodo_pago: pago.metodo_pago,
+          motivo: pago.estado === 'anulado'
+            ? extraerMotivoRechazo(pago.observaciones)
+            : null,
+          createdAt: pago.createdAt
+        });
+      }
+    }
+
+    return Array.from(grupos.values()).map(({ estados, _pagosVistos, ...grupo }) => ({
+      ...grupo,
+      pagos: grupo.pagos.sort(
+        (a, b) => (PAGO_PRIORIDAD[a.estado] ?? 99) - (PAGO_PRIORIDAD[b.estado] ?? 99)
+      )
+    }));
+  } catch (error) {
+    throw new Error('Error al obtener tus reservas', { cause: error });
   }
 };
 

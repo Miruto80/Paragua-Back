@@ -4,7 +4,8 @@ import {
   getReservaById,
   getReservas,
   patchCancelarReserva,
-  patchPagoReserva
+  patchPagoReserva,
+  getMisReservas
 } from '../services/reservas.service.js';
 
 export const getReservasController = async (_req, res) => {
@@ -68,5 +69,15 @@ export const patchCancelarReservaController = async (req, res) => {
     return res.json(await patchCancelarReserva(req.params.id));
   } catch (error) {
     return res.status(error.statusCode || 500).json({ message: error.message });
+  }
+};
+
+export const getMisReservasController = async (req, res) => {
+  try {
+    const reservas = await getMisReservas(req.user);
+    return res.status(200).json(reservas);
+  } catch (error) {
+    console.error('Error en getMisReservasController:', error, error?.cause);
+    return res.status(500).json({ message: 'Error al obtener tus reservas sadad' });
   }
 };
