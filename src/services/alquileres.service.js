@@ -64,6 +64,13 @@ const calcularNoches = (fechaEntrada, fechaSalida) => (
   ) / 86400000
 );
 
+const esFechaValida = (valor) => (
+  typeof valor === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(valor) &&
+  !Number.isNaN(Date.parse(`${valor}T00:00:00Z`)) &&
+  new Date(`${valor}T00:00:00Z`).toISOString().slice(0, 10) === valor
+);
+
 const obtenerFechaHoraCaracas = () => {
   const partes = Object.fromEntries(
     new Intl.DateTimeFormat('en-CA', {
@@ -430,7 +437,8 @@ const validarDisponibilidad = async (
   fechaEntrada,
   fechaSalida,
   transaction,
-  reservaId = null
+  reservaId = null,
+  alquilerId = null
 ) => {
   const ids = habitaciones.map(
     ({ habitacion }) => habitacion.id
@@ -468,21 +476,25 @@ const validarDisponibilidad = async (
       }
     ],
     where: {
-      estado: {
-        [Op.in]: ['en_curso', 'pendiente_checkout']
-      },
-      fecha_entrada: { [Op.lt]: fechaSalida },
-      fecha_salida: { [Op.gt]: fechaEntrada }
-    },
-    transaction
+  ...(alquilerId
+    ? { id: { [Op.ne]: alquilerId } }
+    : {}),
+  estado: {
+    [Op.in]: ['en_curso', 'pendiente_checkout']
+  },
+  fecha_entrada: { [Op.lt]: fechaSalida },
+  fecha_salida: { [Op.gt]: fechaEntrada }
+},
   });
-
   if (reservaOcupante || alquilerOcupante) {
     throw errorSolicitud(
       'Una o más habitaciones ya están ocupadas para esas fechas',
       409
     );
   }
+  if (reservaId) {
+  whereReservas.id = { [Op.ne]: reservaId };
+}
 };
 
 // Registra uno o varios pagos asociados al mismo alquiler.
@@ -492,7 +504,8 @@ const crearPagos = async (
   usuarioId,
   transaction,
   reservaId = null,
-  tasaCambioVES = null
+  tasaCambioVES = null,
+  saldoDisponibleCentimos = null
 ) => {
   if (!Array.isArray(pagos) || pagos.length === 0) {
     return;
@@ -545,29 +558,25 @@ const crearPagos = async (
   // Calculamos el saldo disponible.
   let saldoCentimos;
 
-  if (reservaId) {
-    const pagosConfirmadosCentimos =
-      await obtenerPagosConfirmadosEnEurosCentimos(
-        reservaId,
-        transaction
-      );
+if (saldoDisponibleCentimos !== null) {
+  saldoCentimos = saldoDisponibleCentimos;
+} else if (reservaId) {
+  const pagosConfirmadosCentimos =
+    await obtenerPagosConfirmadosEnEurosCentimos(
+      reservaId,
+      transaction
+    );
 
-    saldoCentimos = Math.max(
-      Math.round(Number(alquiler.monto_total) * 100) -
-      pagosConfirmadosCentimos,
-      0
-    );
-  } else {
-    saldoCentimos = Math.round(
-      Number(alquiler.monto_total) * 100
-    );
-  }
-
-  if (totalPagosCentimos > saldoCentimos) {
-    throw errorSolicitud(
-      'La suma de los pagos supera el saldo pendiente'
-    );
-  }
+  saldoCentimos = Math.max(
+    Math.round(Number(alquiler.monto_total) * 100) -
+    pagosConfirmadosCentimos,
+    0
+  );
+} else {
+  saldoCentimos = Math.round(
+    Number(alquiler.monto_total) * 100
+  );
+}
 
   // Creamos un registro independiente por cada pago.
   for (const pago of pagos) {
@@ -1019,3 +1028,208 @@ export const patchEstadoLlaveAlquiler = async (
     transaction
   });
 });
+export const patchRenovarAlquiler = async (
+  id,
+  datos,
+  usuarioId
+) => {
+  const pagos = datos?.pagos ?? [];
+
+  if (!datos || typeof datos !== 'object') {
+    throw errorSolicitud('Datos de renovación inválidos');
+  }
+
+  if (!datos.fecha_salida) {
+    throw errorSolicitud('La nueva fecha de salida es obligatoria');
+  }
+
+  if (!Array.isArray(pagos)) {
+    throw errorSolicitud('Los pagos deben enviarse en una lista');
+  }
+
+  const nuevaFechaSalida = datos.fecha_salida;
+
+  const fechaRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+  if (
+    !fechaRegex.test(nuevaFechaSalida) ||
+    !esFechaValida(nuevaFechaSalida)
+  ) {
+    throw errorSolicitud('La fecha de salida no es válida');
+  }
+
+  const necesitaTasaVES = pagos.some(
+    (pago) => pago.moneda === 'VES'
+  );
+
+  const tasaCambioVES = necesitaTasaVES
+    ? await obtenerTasaCambioEuro()
+    : null;
+
+  return sequelize.transaction(async (transaction) => {
+    const alquiler = await Alquileres.findByPk(id, {
+      transaction,
+      lock: transaction.LOCK.UPDATE
+    });
+
+    if (!alquiler) {
+      throw errorSolicitud('Alquiler no encontrado', 404);
+    }
+
+    if (
+      !['en_curso', 'pendiente_checkout'].includes(
+        alquiler.estado
+      )
+    ) {
+      throw errorSolicitud(
+        'Solo se pueden renovar alquileres en curso o pendientes de checkout',
+        409
+      );
+    }
+
+    if (nuevaFechaSalida <= alquiler.fecha_salida) {
+      throw errorSolicitud(
+        'La nueva fecha de salida debe ser posterior a la fecha actual'
+      );
+    }
+
+    const nochesAdicionales = calcularNoches(
+      alquiler.fecha_salida,
+      nuevaFechaSalida
+    );
+
+    const nochesTotales = calcularNoches(
+      alquiler.fecha_entrada,
+      nuevaFechaSalida
+    );
+
+    if (nochesAdicionales <= 0 || nochesTotales <= 0) {
+      throw errorSolicitud(
+        'El período de renovación no es válido'
+      );
+    }
+
+    const detalles = await AlquilerHabitaciones.findAll({
+      where: {
+        alquiler_id: alquiler.id
+      },
+      transaction,
+      lock: transaction.LOCK.UPDATE
+    });
+
+    if (!detalles.length) {
+      throw errorSolicitud(
+        'El alquiler no tiene habitaciones asociadas',
+        409
+      );
+    }
+
+    // Verificar disponibilidad únicamente durante la extensión.
+    // Se excluyen la reserva original y el propio alquiler.
+    const habitacionesDisponibilidad = detalles.map(
+      (detalle) => ({
+        habitacion: {
+          id: detalle.habitacion_id
+        }
+      })
+    );
+
+    await validarDisponibilidad(
+      habitacionesDisponibilidad,
+      alquiler.fecha_salida,
+      nuevaFechaSalida,
+      transaction,
+      alquiler.reserva_id || null,
+      alquiler.id
+    );
+
+    let totalAdicionalCentimos = 0;
+
+    // Calcular el costo adicional usando la tarifa original
+    // almacenada en cada detalle del alquiler.
+    for (const detalle of detalles) {
+      const cantidadPersonas = Number(
+        detalle.cantidad_personas
+      );
+
+      const precioPorPersona = Number(
+        detalle.precio_por_persona
+      );
+
+      if (
+        !Number.isFinite(cantidadPersonas) ||
+        cantidadPersonas <= 0 ||
+        !Number.isFinite(precioPorPersona) ||
+        precioPorPersona < 0
+      ) {
+        throw errorSolicitud(
+          'Los datos de precio o cantidad de personas de una habitación no son válidos',
+          409
+        );
+      }
+
+      const adicionalCentimos = Math.round(
+        cantidadPersonas *
+          precioPorPersona *
+          nochesAdicionales *
+          100
+      );
+
+      const montoAnteriorCentimos = Math.round(
+        Number(detalle.monto_total) * 100
+      );
+
+      const nuevoMontoCentimos =
+        montoAnteriorCentimos + adicionalCentimos;
+
+      await detalle.update(
+        {
+          monto_total: Number(
+            (nuevoMontoCentimos / 100).toFixed(2)
+          )
+        },
+        { transaction }
+      );
+
+      totalAdicionalCentimos += adicionalCentimos;
+    }
+
+    const montoAnteriorCentimos = Math.round(
+      Number(alquiler.monto_total) * 100
+    );
+
+    const nuevoMontoTotalCentimos =
+      montoAnteriorCentimos + totalAdicionalCentimos;
+
+    await alquiler.update(
+      {
+        fecha_salida: nuevaFechaSalida,
+        noches: nochesTotales,
+        monto_total: Number(
+          (nuevoMontoTotalCentimos / 100).toFixed(2)
+        ),
+        estado: 'en_curso'
+      },
+      { transaction }
+    );
+
+    // Los pagos nuevos se asocian al mismo alquiler.
+    // Su límite es exclusivamente el costo de la renovación.
+    if (pagos.length > 0) {
+      await crearPagos(
+        pagos,
+        alquiler,
+        usuarioId,
+        transaction,
+        alquiler.reserva_id || null,
+        tasaCambioVES,
+        totalAdicionalCentimos
+      );
+    }
+
+    return await Alquileres.findByPk(alquiler.id, {
+      include: incluirAlquiler,
+      transaction
+    });
+  });
+};

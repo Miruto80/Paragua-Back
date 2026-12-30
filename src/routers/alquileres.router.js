@@ -7,7 +7,8 @@ import {
   getDatosReservaAlquilerController,
   patchEstadoLlaveAlquilerController,
   patchEstadoAlquilerController,
-  postAlquilerController
+  postAlquilerController,
+  patchRenovarAlquilerController
 } from '../controllers/alquileres.controller.js';
 import {
   responderErroresAlquiler,
@@ -15,7 +16,8 @@ import {
   validarCambioEstadoAlquiler,
   validarCreacionAlquiler,
   validarIdAlquiler,
-  validarIdReservaAlquiler
+  validarIdReservaAlquiler,
+  validarRenovacionAlquiler
 } from '../validations/alquileres.validation.js';
 
 const router = express.Router();
@@ -65,6 +67,14 @@ router.patch(
   validarCambioLlaveAlquiler,
   responderErroresAlquiler,
   patchEstadoLlaveAlquilerController
+);
+router.patch(
+  '/alquileres/:id/renovar',
+  authMiddleware,
+  requireRoles('admin', 'recepcionista'),
+  validarRenovacionAlquiler,
+  responderErroresAlquiler,
+  patchRenovarAlquilerController
 );
 
 export default router;

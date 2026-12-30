@@ -1,7 +1,7 @@
 import { body, param, validationResult } from 'express-validator';
 
 const estadosValidos = ['en_curso', 'finalizada', 'cancelada'];
-const metodosPagoValidos = ['efectivo', 'transferencia', 'tarjeta', 'otro'];
+const metodosPagoValidos = ['efectivo', 'transferencia', 'pago_movil', 'tarjeta', 'otro'];
 const monedasValidas = ['EUR', 'USD', 'VES'];
 
 const tieneReserva = (datos) => (
@@ -216,3 +216,73 @@ export const responderErroresAlquiler = (req, res, next) => {
   }
   return next();
 };
+
+export const validarRenovacionAlquiler = [
+  validarIdAlquiler,
+
+  body('fecha_salida')
+    .isString()
+    .withMessage('La fecha de salida es obligatoria')
+    .bail()
+    .custom((valor) => esFechaValida(valor))
+    .withMessage('La fecha de salida debe ser una fecha válida en formato YYYY-MM-DD'),
+
+  body('pagos')
+    .optional()
+    .isArray()
+    .withMessage('Los pagos deben enviarse en una lista'),
+
+  body('pagos').custom((pagos) => {
+  if (pagos === undefined) return true;
+  if (!Array.isArray(pagos)) return false;
+
+  return pagos.every((pago) => {
+    if (!pago || typeof pago !== 'object' || Array.isArray(pago)) {
+      console.log('Pago inválido: estructura', pago);
+      return false;
+    }
+
+    const metodoValido = metodosPagoValidos.includes(pago.metodo_pago);
+
+    const montoValido =
+      Number.isFinite(Number(pago.monto)) &&
+      Number(pago.monto) > 0;
+
+    const monedaValida = ['EUR', 'VES'].includes(pago.moneda || 'EUR');
+
+    const referenciaValida =
+      pago.referencia == null ||
+      (
+        typeof pago.referencia === 'string' &&
+        pago.referencia.length <= 100
+      );
+
+    const requiereReferencia =
+      ['transferencia', 'pago_movil'].includes(pago.metodo_pago);
+
+    const referenciaObligatoriaValida =
+      !requiereReferencia ||
+      (
+        typeof pago.referencia === 'string' &&
+        pago.referencia.trim().length > 0
+      );
+
+    console.log('VALIDACIÓN INDIVIDUAL DEL PAGO:', {
+      metodoValido,
+      montoValido,
+      monedaValida,
+      referenciaValida,
+      referenciaObligatoriaValida,
+      metodosPagoValidos
+    });
+
+    return (
+      metodoValido &&
+      montoValido &&
+      monedaValida &&
+      referenciaValida &&
+      referenciaObligatoriaValida
+    );
+  });
+}).withMessage('Uno o más pagos tienen datos inválidos'),
+];
