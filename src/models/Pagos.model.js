@@ -12,9 +12,15 @@ export const Pagos = sequelize.define('Pagos', {
     defaultValue: 'pago'
   },
   metodo_pago: {
-    type: DataTypes.ENUM('efectivo', 'transferencia', 'tarjeta', 'otro'),
-    allowNull: false
-  },
+  type: DataTypes.ENUM(
+    'efectivo',
+    'transferencia',
+    'tarjeta',
+    'pago_movil',
+    'otro'
+  ),
+  allowNull: false
+},
   estado: {
     type: DataTypes.ENUM('pendiente', 'confirmado', 'anulado'),
     allowNull: false,
